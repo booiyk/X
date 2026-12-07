@@ -1,13 +1,13 @@
 -- Héritiers du Vide — skema + keamanan Supabase
 -- CARA PAKAI: jalankan file ini SEKALI di Supabase Dashboard → SQL Editor → New query → Run.
--- File ini AMAN dijalankan ulang (semua pernyataan idempotent).
+-- Dapat dijalankan ulang; verifikasi dahulu pada database development/test.
 --
 -- ⚠️ LANGKAH WAJIB SEBELUM RUN: ganti ADMIN_EMAIL di bawah dengan email login admin
 -- Supabase Anda (akun di Authentication → Users). Kalau email ini salah, akun admin
 -- TIDAK BISA menyimpan apa pun dari dashboard (toko tetap bisa dibaca pengunjung).
 -- Perbaiki dengan menjalankan ulang file ini dengan email yang benar.
 -- Juga pastikan "Allow new users to sign up" MATI di Authentication → Sign In /
--- Providers (sudah mati saat ini — jangan dihidupkan lagi), dan aktifkan MFA untuk
+-- Providers (jangan dihidupkan untuk toko ini), dan aktifkan MFA untuk
 -- akun admin (Authentication → Users → akun admin → Factors).
 --
 -- Perubahan dari versi sebelumnya (27 Nov 2026, perbaikan bug hunt):
@@ -26,6 +26,12 @@
 --    (sebelumnya semua akun login); products punya CHECK harga >= 0 dan nama
 --    tidak kosong.
 -- 8. Upload media kini juga memeriksa ekstensi file (selain mimetype).
+--
+-- Perubahan 7 Desember 2026:
+-- 9. RPC place_order: UUID/hash tetap untuk konfirmasi ulang tanpa duplikasi.
+-- 10. Nomor/kontak/alamat wajib; nama dan harga item berasal dari products.
+-- 11. RPC admin_delete_all: audit dan hapus dalam satu transaksi.
+-- 12. Produk publik dapat dibaca anon dan pengguna authenticated nonadmin.
 
 -- ===== Admin: hanya akun dengan email ini yang boleh menulis =====
 create or replace function public.is_admin()
@@ -73,6 +79,8 @@ create table if not exists orders (
   status text not null default 'baru',
   ts bigint
 );
+alter table orders add column if not exists request_id uuid;
+alter table orders add column if not exists request_hash text;
 create table if not exists audit_log (
   id uuid primary key default gen_random_uuid(),
   action text not null,
@@ -92,7 +100,7 @@ drop policy if exists "baca produk anon" on products;
 drop policy if exists "baca produk admin" on products;
 drop policy if exists "baca arsip"   on archive;
 drop policy if exists "baca tampilan" on site;
-create policy "baca produk anon"  on products for select to anon using (hidden = false);
+create policy "baca produk anon"  on products for select to anon, authenticated using (hidden = false);
 create policy "baca produk admin" on products for select to authenticated using (public.is_admin());
 create policy "baca arsip"    on archive  for select using (true);
 create policy "baca tampilan" on site     for select using (true);
@@ -114,6 +122,7 @@ create policy "admin pesanan" on orders for all to authenticated using (public.i
 
 -- Nomor pesanan harus unik (mencegah duplikat dari client)
 create unique index if not exists orders_no_unique on orders (no) where no is not null;
+create unique index if not exists orders_request_unique on orders (request_id) where request_id is not null;
 
 -- Status hanya boleh nilai yang dikenal; total/ongkir tidak boleh negatif
 do $$
@@ -148,6 +157,7 @@ create or replace function public.orders_insert_guard()
 returns trigger
 language plpgsql
 security definer
+set search_path = ''
 as $$
 declare
   v_total integer := 0;
@@ -160,10 +170,35 @@ declare
   v_sizes text[];
   v_sold text[];
   v_type text;
+  v_name text;
+  v_field text;
+  v_items jsonb := '[]'::jsonb;
 begin
+  if new.no is null or char_length(trim(new.no)) not between 1 and 100 then
+    raise exception 'nomor pesanan wajib diisi';
+  end if;
+  if jsonb_typeof(new.info) is distinct from 'object' then
+    raise exception 'informasi pembeli tidak valid';
+  end if;
+  foreach v_field in array array['email','ln','address','city','prov','zip','phone','country','pay']
+  loop
+    if jsonb_typeof(new.info -> v_field) is distinct from 'string'
+      or char_length(trim(new.info ->> v_field)) not between 1 and 1000 then
+      raise exception 'informasi pembeli tidak lengkap: %', v_field;
+    end if;
+  end loop;
+  if new.info ->> 'email' !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
+    or new.info ->> 'country' not in ('Indonesia','Singapura','Malaysia')
+    or new.info ->> 'pay' not in ('Transfer bank / virtual account','QRIS','Kartu kredit atau debit') then
+    raise exception 'kontak atau pilihan checkout tidak valid';
+  end if;
+  if (new.info ->> 'country' = 'Singapura' and new.info ->> 'zip' !~ '^[0-9]{6}$')
+    or (new.info ->> 'country' <> 'Singapura' and new.info ->> 'zip' !~ '^[0-9]{5}$') then
+    raise exception 'kode pos tidak valid';
+  end if;
   new.status := 'baru';
   new.ts := (extract(epoch from now()) * 1000)::bigint;
-  if (select count(*) from orders where ts > (extract(epoch from now()) * 1000)::bigint - 60000) >= 20 then
+  if (select count(*) from public.orders where ts > (extract(epoch from now()) * 1000)::bigint - 60000) >= 20 then
     raise exception 'terlalu banyak pesanan, coba lagi sebentar';
   end if;
   if new.ship is null or new.ship not in (25000, 60000) then
@@ -178,7 +213,7 @@ begin
       raise exception 'item pesanan tidak lengkap';
     end if;
     v_pid := v_item ->> 'id';
-    if jsonb_typeof(v_item -> 'q') <> 'number' or (v_item ->> 'q')::numeric % 1 <> 0 or (v_item ->> 'q')::integer <= 0 then
+    if jsonb_typeof(v_item -> 'q') is distinct from 'number' or (v_item ->> 'q')::numeric % 1 <> 0 or (v_item ->> 'q')::integer <= 0 then
       raise exception 'jumlah item tidak valid';
     end if;
     v_qty := (v_item ->> 'q')::integer;
@@ -186,7 +221,7 @@ begin
       raise exception 'ukuran item tidak valid';
     end if;
     v_size := v_item ->> 'z';
-    select p, hidden, z, x, s into v_price, v_hidden, v_sizes, v_sold, v_type from products where id = v_pid for share;
+    select p, hidden, z, x, s, n into v_price, v_hidden, v_sizes, v_sold, v_type, v_name from public.products where id = v_pid for share;
     if not found then
       raise exception 'produk tidak ditemukan: %', v_pid;
     end if;
@@ -204,10 +239,12 @@ begin
       raise exception 'ukuran tidak tersedia: %', v_size;
     end if;
     v_total := v_total + v_price * v_qty;
+    v_items := v_items || jsonb_build_array(jsonb_build_object('id',v_pid,'n',v_name,'p',v_price,'z',v_size,'q',v_qty));
   end loop;
   if new.total is null or new.total <> v_total + new.ship then
     raise exception 'total pesanan tidak cocok';
   end if;
+  new.items := v_items;
   return new;
 end;
 $$;
@@ -215,11 +252,70 @@ drop trigger if exists orders_insert_guard on orders;
 create trigger orders_insert_guard before insert on orders
 for each row execute function public.orders_insert_guard();
 
+-- UUID permintaan disimpan pembeli untuk mengonfirmasi ulang hasil yang sama.
+-- RPC hanya mengembalikan nomor pesanan, tanpa membuka data pembeli.
+create or replace function public.place_order(p_request_id uuid, p_order jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_order public.orders%rowtype;
+  v_hash text;
+begin
+  if p_request_id is null or jsonb_typeof(p_order) is distinct from 'object' then
+    raise exception 'permintaan pesanan tidak valid';
+  end if;
+  v_hash := encode(sha256(convert_to(p_order::text,'UTF8')),'hex');
+  perform pg_advisory_xact_lock(hashtextextended(p_request_id::text,0));
+  select * into v_order from public.orders where request_id = p_request_id;
+  if found then
+    if v_order.request_hash is distinct from v_hash then
+      raise exception 'permintaan pesanan sudah digunakan dengan data berbeda';
+    end if;
+    return jsonb_build_object('no',v_order.no);
+  end if;
+  insert into public.orders(no,items,total,info,ship,request_id,request_hash)
+    values(p_order->>'no',p_order->'items',(p_order->>'total')::integer,p_order->'info',(p_order->>'ship')::integer,p_request_id,v_hash)
+    returning * into v_order;
+  return jsonb_build_object('no',v_order.no);
+end;
+$$;
+revoke all on function public.place_order(uuid,jsonb) from public;
+grant execute on function public.place_order(uuid,jsonb) to anon, authenticated;
+
 -- ===== Audit: jejak aksi berbahaya dari dashboard =====
 drop policy if exists "audit tulis" on audit_log;
 drop policy if exists "audit baca" on audit_log;
 create policy "audit tulis" on audit_log for insert to authenticated with check (public.is_admin());
 create policy "audit baca" on audit_log for select to authenticated using (public.is_admin());
+
+-- Pencatatan dan penghapusan harus berhasil dalam transaksi yang sama.
+create or replace function public.admin_delete_all(p_table text)
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_count bigint;
+begin
+  if not public.is_admin() then raise exception 'akses admin diperlukan'; end if;
+  if p_table not in ('products','archive','orders') or p_table is null then
+    raise exception 'target penghapusan tidak dikenal';
+  end if;
+  insert into public.audit_log(action,target) values('hapus_semua',p_table);
+  if p_table = 'products' then delete from public.products;
+  elsif p_table = 'archive' then delete from public.archive;
+  else delete from public.orders;
+  end if;
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+revoke all on function public.admin_delete_all(text) from public;
+grant execute on function public.admin_delete_all(text) to authenticated;
 
 -- ===== Tempat penyimpanan foto dan video =====
 insert into storage.buckets (id, name, public) values ('media', 'media', true)

@@ -12,6 +12,7 @@ Pesanan checkout disimpan di Supabase; pembayaran dikonfirmasi manual dan belum 
 - `supabase.sql` — pembuat tabel dan aturan keamanan
 - `tests/storefront.test.cjs` — pengujian regresi lokal, tanpa dependency tambahan
 - `tests/orders-guard.cjs` — pengujian trigger pesanan pada PostgreSQL test
+- `tests/supabase-integration.cjs` — pengujian schema, RPC, dan RLS dengan fixture PostgreSQL
 
 ## Pengujian lokal
 
@@ -29,7 +30,17 @@ Jika PostgreSQL dan `psql` sudah tersedia, gunakan database test terpisah yang n
 node tests/orders-guard.cjs <nama_database_test>
 ```
 
-Runner SQL memakai fungsi trigger dari `supabase.sql` pada tabel sementara, lalu membatalkan transaksinya. Skenarionya meliputi ongkir null/nol/tidak dikenal, ukuran habis/tidak valid, ukuran bawaan dan khusus, total yang dimanipulasi, serta produk tersembunyi/dihapus. Jangan arahkan runner ke database production. Runner tidak memasang PostgreSQL atau menerapkan skema Supabase.
+Runner trigger memakai fungsi dari `supabase.sql` pada tabel sementara, lalu membatalkan transaksinya. Skenarionya meliputi ongkir, ukuran, jumlah, kontak/alamat wajib, total, dan rincian nama/harga dari server. Jangan arahkan runner ke database production.
+
+Untuk pemeriksaan integrasi SQL, gunakan database test **kosong** dengan role pemilik yang dapat membuat role/schema:
+
+```sh
+node tests/supabase-integration.cjs x_local_test
+```
+
+Runner integrasi membuat fixture `auth`/`storage`, memasang seluruh schema dua kali, dan menguji RPC/RLS dalam transaksi yang dibatalkan di akhir. Tidak ada PostgreSQL atau dependency yang dipasang oleh runner. Hasil ini memeriksa SQL lokal, bukan layanan Auth/Storage/PostgREST Supabase live.
+
+Hasil verifikasi perbaikan audit: **48 tes JavaScript**, **45 pemeriksaan trigger**, dan **21 pemeriksaan integrasi SQL** lulus di PostgreSQL 17.12. Pemeriksaan tambahan dengan dua koneksi PostgreSQL bersamaan mengembalikan satu pesanan yang sama dan menyimpan satu baris. Pengujian JavaScript mencakup respons pesanan hilang dan reload, kegagalan penyimpanan browser, unggahan saat berpindah editor, draft saat sesi berakhir, status pesanan, dan media bersama; semuanya memakai backend tiruan.
 
 Verifikasi browser dengan backend development/test: buka tautan produk langsung, ubah keranjang saat checkout, muat ulang setelah mengetik alamat, dan pindah negara untuk memeriksa kolom wilayah/kode pos. Pengujian otomatis ini belum memverifikasi tampilan browser atau aturan RLS Supabase yang sudah terpasang.
 
@@ -47,6 +58,16 @@ Verifikasi browser dengan backend development/test: buka tautan produk langsung,
 - Penyimpanan admin memakai daftar foto yang dihapus milik form asal. Respons simpan lama tidak menutup atau menimpa form produk lain, baik penyimpanan berhasil maupun gagal.
 - Keranjang tetap tersimpan jika `config.js` gagal dimuat atau backend belum dikonfigurasi. Perubahan harga memuat ulang katalog agar pembeli dapat meninjau harga baru lalu mencoba kembali.
 - Trigger pesanan menolak ongkir kosong dan ukuran habis/tidak terdaftar, dengan ukuran bawaan yang sama seperti toko. Perubahan ini baru aktif di server setelah diterapkan ke database.
+
+### Penyelesaian 12 temuan audit
+
+- Checkout menyimpan UUID dan rincian pesanan sebelum mengirim. RPC `place_order` mengunci UUID, membandingkan hash payload, dan mengembalikan nomor yang sama saat dicoba ulang; data pembeli tetap tidak dapat dibaca publik. Jika browser tidak dapat menyimpan identitas permintaan, pengiriman dihentikan. Rincian pesanan dikunci sampai hasil pengiriman diketahui.
+- Server mewajibkan nomor, kontak/alamat, negara, metode pembayaran, serta kode pos yang valid. Nama/harga item diambil dari produk di database; jumlah `null` juga ditolak. Pesanan lama tidak diubah oleh validasi insert ini.
+- Batch media terikat pada editor asal, form dikunci selama simpan/unggah, draft dipertahankan di memori saat login berakhir, dan status pesanan memperbarui cache setelah sukses atau dipulihkan saat gagal.
+- Pembersihan media memeriksa produk, arsip, tampilan, dan draft aktif. Media bersama dipertahankan; pembacaan referensi gagal/terpotong membatalkan pembersihan. Hapus semua memakai RPC `admin_delete_all`, sehingga audit dan penghapusan berhasil atau dibatalkan bersama.
+- Pengguna nonadmin yang login dapat membaca produk publik. Produk asli tanpa deskripsi memakai teks netral, dan halaman produk membedakan proses memuat, koneksi gagal, serta 404.
+
+**Urutan penerapan:** pasang dan verifikasi `supabase.sql` terbaru sebelum merilis frontend ini. Checkout dan hapus semua kini membutuhkan kedua RPC di atas; versi database lama belum mendukungnya. Commit/push file tidak menerapkan SQL ke Supabase live. Lihat [laporan audit dan status perbaikan](AUDIT-2026-12-07.md).
 
 ## 1. Siapkan Supabase (sekali saja)
 1. Daftar di supabase.com, lalu **New project**. Simpan kata sandi database-nya.
@@ -88,7 +109,7 @@ Perbaikan bug 27–28 Nov dan 7 Desember 2026 mengubah `supabase.sql`. **Databas
 4. Aktifkan MFA untuk akun admin: **Authentication → Users → akun admin → Factors**.
 5. Jangan hidupkan lagi "Allow new users to sign up".
 
-Yang berubah di database: hanya akun admin yang boleh menulis (termasuk membaca produk tersembunyi dan menulis `audit_log`); produk tersembunyi tidak bisa dibaca pengunjung; pesanan palsu dibatasi (status dipaksa 'baru', waktu dari server, nomor unik, items divalidasi dan total dihitung ulang dari harga di database, ongkir hanya Rp25.000/Rp60.000, maks 20 pesanan per menit); upload hanya gambar/video oleh admin (mimetype + ekstensi diperiksa); harga produk tidak boleh negatif dan nama tidak boleh kosong; aksi "hapus semua" tercatat di tabel `audit_log`.
+Yang berubah di database: hanya akun admin yang boleh menulis (termasuk membaca produk tersembunyi dan menulis `audit_log`); kedua role pengunjung/pengguna login dapat membaca produk publik; pesanan dibatasi dan kontak/alamat divalidasi (status dipaksa 'baru', waktu dari server, nomor/UUID unik, nama/harga items dari database, total diperiksa, ongkir hanya Rp25.000/Rp60.000, maks 20 pesanan per menit); RPC pesanan dapat dicoba ulang tanpa pesanan kedua; upload hanya gambar/video oleh admin (mimetype + ekstensi diperiksa); harga produk tidak boleh negatif dan nama tidak boleh kosong; aksi "hapus semua" dan pencatatannya di `audit_log` dilakukan dalam satu transaksi.
 
 ## Perubahan 27 Nov 2026 (perbaikan bug, ronde 2)
 - Halaman Wanita tidak lagi kosong: kalau Supabase belum punya produk wanita, katalog contoh wanita ikut tampil.

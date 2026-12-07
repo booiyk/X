@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const vm = require('node:vm');
+const {webcrypto} = require('node:crypto');
 
 const html = readFileSync(join(__dirname,'..','index.html'), 'utf8');
 const source = html.match(/<script>([\s\S]*?)<\/script>/)[1];
@@ -15,7 +16,7 @@ const deferred = () => {
 };
 
 // DOM dan Supabase lokal: pengujian tidak mengakses jaringan atau data pembeli.
-function boot({sdk=true,configured=true,missingConfig=false,clientError=false,stored={},reducedMotion=true,request}={}) {
+function boot({sdk=true,configured=true,missingConfig=false,clientError=false,stored={},reducedMotion=true,request,upload}={}) {
   const timers=[],calls=[],storage=new Map(Object.entries(stored)),elements=new Map();
   class Element {
     constructor(id='') {
@@ -45,31 +46,40 @@ function boot({sdk=true,configured=true,missingConfig=false,clientError=false,st
   document.createElement=tag=>Object.assign(new Element(),{tagName:tag.toUpperCase()});
   document.querySelectorAll=()=>[];
   for(const id of ['burger','navpanel','scrim','drawer','cartBtn','npclose','dclose','dgo','cn','dsum','ditems','home','shop','pdp','kr','admin','checkout','legal','film','hM','hW','cookie','cookieOk'])elements.set('#'+id,new Element(id));
+  async function dispatch(query){
+    calls.push({...query});
+    const result=await (request?request({...query}):{data:query.table==='products'?[product]:[],error:null});
+    if(query.rpc==='place_order'&&!result.error&&(result.data==null||Array.isArray(result.data)))return {...result,data:{no:query.value.no}};
+    return query.exact&&Array.isArray(result.data)?{count:result.data.length,...result}:result;
+  }
   const backend={
     from(table) {
       const query={table,action:'select'};
       const builder={then(resolve,reject) {
-        return Promise.resolve().then(()=>{
-          calls.push({...query});
-          if(request)return request({...query});
-          return {data:table==='products'?[product]:table==='site'?null:[],error:null};
-        }).then(resolve,reject);
+        return dispatch(query).then(resolve,reject);
       }};
       for(const method of ['select','order','eq','maybeSingle','delete','not','insert','upsert','update'])builder[method]=(...args)=>{
         if(['delete','insert','upsert','update'].includes(method)){query.action=method;query.value=args[0];}
+        if(method==='select')query.exact=args[1]?.count==='exact';
+        if(method==='maybeSingle')query.single=true;
         return builder;
       };
       return builder;
     },
+    rpc(name,args){return dispatch(name==='place_order'?{rpc:name,table:'orders',action:'insert',value:args.p_order,requestId:args.p_request_id}:{rpc:name,table:args.p_table,action:'delete'});},
     auth:{getSession:()=>new Promise(()=>{}),onAuthStateChange(){}},
-    storage:{from:()=>({remove:paths=>{calls.push({action:'removeMedia',paths:Array.from(paths)});return Promise.resolve({error:null});}})}
+    storage:{from:()=>({
+      remove:paths=>{calls.push({action:'removeMedia',paths:Array.from(paths)});return Promise.resolve({error:null});},
+      upload:(name,file)=>upload?upload(name,file):Promise.resolve({error:null}),
+      getPublicUrl:name=>({data:{publicUrl:media.replace('photo.webp',name)}})
+    })}
   };
   const context={document,location:{hash:'#/'},matchMedia:()=>({matches:reducedMotion,addEventListener(){}}),
     IntersectionObserver:class {observe(){} unobserve(){} disconnect(){}},
     localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
     FormData:class extends Map {constructor(form){super(form.entries);}},
     setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},addEventListener(){},scrollTo(){},
-    console:{error(){}},X_CONFIG:configured?{SUPABASE_URL:'https://example.invalid',SUPABASE_ANON_KEY:'test-placeholder'}:{}
+    crypto:webcrypto,URL,console:{error(){}},X_CONFIG:configured?{SUPABASE_URL:'https://example.invalid',SUPABASE_ANON_KEY:'test-placeholder'}:{}
   };
   context.window=context;
   if(missingConfig)delete context.X_CONFIG;
@@ -114,7 +124,7 @@ test('older data request cannot overwrite newer orders',async()=>{
   let orderReads=0;
   const app=boot({request:({table})=>{
     if(table==='orders')return (++orderReads===1?first:second).promise;
-    return {data:table==='products'?[product]:table==='site'?null:[],error:null};
+    return {data:table==='products'?[product]:[],error:null};
   }});
   app.evaluate('CAN=true');
   const older=app.evaluate('loadAll()');
@@ -171,7 +181,7 @@ test('signing out clears previously loaded admin orders',async()=>{
 
 for(const action of ['del','delall'])for(const succeeds of [false,true]) {
   test(`${action}: media cleanup follows a successful database deletion (${succeeds})`,async()=>{
-    const app=boot({request:({table,action})=>({data:table==='products'?[product]:table==='site'?null:[],error:action==='delete'&&!succeeds?new Error('delete refused'):null})});
+    const app=boot({request:({table,action})=>({data:table==='products'?[product]:[],error:action==='delete'&&!succeeds?new Error('delete refused'):null})});
     app.evaluate(`CAN=true;LOADED=true;ALL=[${JSON.stringify({...product,img:media})}];CD='live'`);
     const target=new app.Element();target.dataset={a:action,id:'live',k:'products'};
     await app.elements.get('#admin').emit('click',target);
@@ -222,7 +232,7 @@ test('payment selection is retained when the page reloads',async()=>{
 });
 
 for(const succeeds of [true,false])test(`checkout handles a saved or rejected order (${succeeds})`,async()=>{
-  const app=boot({request:({table,action})=>({data:table==='products'?[product]:table==='site'?null:[],error:table==='orders'&&action==='insert'&&!succeeds?new Error('insert refused'):null})});
+  const app=boot({request:({table,action})=>({data:table==='products'?[product]:[],error:table==='orders'&&action==='insert'&&!succeeds?{message:'insert refused',code:'P0001'}:null})});
   app.evaluate(`LOADED=true;ITEMS=[${JSON.stringify(product)}];cart=[{id:'live',z:'M',q:2}]`);
   const checkout=app.elements.get('#checkout');checkout.hidden=false;
   const contact=new app.Element('f1');
@@ -247,7 +257,7 @@ for(const succeeds of [true,false])test(`checkout handles a saved or rejected or
     assert.equal(app.evaluate('step'),3);
     assert.equal(app.evaluate('cart.length'),1);
     assert.equal(app.evaluate('info.email'),'customer@example.invalid');
-    assert.match(checkout.innerHTML,/Pesanan gagal disimpan/);
+    assert.match(checkout.innerHTML,/Pesanan ditolak/);
   }
 });
 
@@ -266,7 +276,7 @@ async function waitFor(predicate){
 }
 
 function checkoutAtPayment(app){
-  app.evaluate(`LOADED=true;ITEMS=[${JSON.stringify(product)}];cart=[{id:'live',z:'M',q:1}];step=3;info={email:'customer@example.invalid',ln:'Pembeli uji'};let randomCounter=0;Math.random=()=>++randomCounter/10`);
+  app.evaluate(`LOADED=true;ITEMS=[${JSON.stringify(product)}];cart=[{id:'live',z:'M',q:1}];step=3;info={email:'customer@example.invalid',ln:'Pembeli uji',address:'Alamat uji',city:'Kota uji',prov:'Bali',zip:'12345',phone:'0000000000',country:'Indonesia'}`);
   app.elements.get('#checkout').hidden=false;
   const form=new app.Element('f3');form.entries=[['pay','QRIS']];
   return form;
@@ -283,7 +293,7 @@ test('checkout rerender cannot submit a second order while the first is pending'
   const inserts=[];
   const app=boot({request:query=>{
     if(query.table==='orders'&&query.action==='insert'){const gate=deferred();inserts.push(gate);return gate.promise;}
-    return {data:query.table==='products'?[product]:query.table==='site'?null:[],error:null};
+    return {data:query.table==='products'?[product]:[],error:null};
   }});
   const form=checkoutAtPayment(app),checkout=app.elements.get('#checkout');
   const first=checkout.emit('submit',form);await waitFor(()=>inserts.length===1);
@@ -327,7 +337,7 @@ test('failed verification releases the submission lock for a retry',async()=>{
 
 test('changed server price is shown for review and the next submission succeeds',async()=>{
   const updated={...product,p:120000};
-  const app=boot({request:query=>({data:query.table==='products'?[updated]:query.table==='site'?null:[],error:null})});
+  const app=boot({request:query=>({data:query.table==='products'?[updated]:[],error:null})});
   const form=checkoutAtPayment(app),checkout=app.elements.get('#checkout');
   await checkout.emit('submit',form);
   assert.equal(app.calls.filter(x=>x.table==='orders'&&x.action==='insert').length,0);
@@ -344,9 +354,9 @@ for(const succeeds of [true,false])test(`saving product A preserves a newer edit
   const rows=[{...product,id:'A',n:'Produk A',img:media.replace('photo','A')},{...product,id:'B',n:'Produk B',img:media.replace('photo','B')}];
   const app=boot({request:query=>{
     if(query.action==='upsert'){saving=true;return gate.promise;}
-    return {data:query.table==='products'?rows:query.table==='site'?null:[],error:null};
+    return {data:query.table==='products'?rows:[],error:null};
   }});
-  app.evaluate(`CAN=true;LOADED=true;ALL=${JSON.stringify(rows)};ED={kind:'p',id:'A',data:ALL[0]};PH=[ALL[0].img];PHDEL=['https://example.invalid/media/old-A.webp']`);
+  app.evaluate(`CAN=true;LOADED=true;ALL=${JSON.stringify(rows)};ED={kind:'p',id:'A',data:ALL[0]};PH=[ALL[0].img];PHDEL=['https://example.invalid/storage/v1/object/public/media/old-A.webp']`);
   const form=new app.Element('af');form.entries=[['n','Produk A'],['p','100000'],['s','tee'],['g','pria'],['c','rtw'],['z','M'],['x','']];
   const admin=app.elements.get('#admin'),pending=admin.emit('submit',form);
   await waitFor(()=>saving);
@@ -363,4 +373,178 @@ for(const succeeds of [true,false])test(`saving product A preserves a newer edit
   assert.match(formB.children[0].textContent,succeeds?/Tersimpan: Produk A/:/Gagal menyimpan Produk A/);
   const deleted=app.calls.filter(x=>x.action==='removeMedia').flatMap(x=>x.paths);
   assert.deepEqual(deleted,succeeds?['old-A.webp']:[]);
+});
+
+test('lost order response retries the immutable request after reload',async()=>{
+  const received=[];
+  const request=query=>{
+    if(query.rpc==='place_order'){
+      received.push(query);
+      if(received.length===1)throw new Error('response lost after commit');
+      return {data:{no:query.value.no},error:null};
+    }
+    return {data:query.table==='products'?[product]:[],error:null};
+  };
+  const app=boot({request}),form=checkoutAtPayment(app);
+  await app.elements.get('#checkout').emit('submit',form);
+  assert.match(app.elements.get('#checkout').innerHTML,/belum dapat dikonfirmasi/);
+  assert.equal(app.evaluate('cart.length'),1);
+  const saved=Object.fromEntries(app.storage);
+  const reloaded=boot({request,stored:saved});
+  reloaded.evaluate('LOADED=true;cart=[];ITEMS=[];renderCo()');
+  assert.match(reloaded.elements.get('#checkout').innerHTML,/Konfirmasi ulang pesanan/);
+  const retry=new reloaded.Element('f3');retry.entries=[['pay','changed']];
+  await reloaded.elements.get('#checkout').emit('submit',retry);
+  assert.equal(received.length,2);
+  assert.equal(received[0].requestId,received[1].requestId);
+  assert.equal(JSON.stringify(received[0].value),JSON.stringify(received[1].value));
+  assert.equal(reloaded.evaluate('step'),4);
+  assert.equal(reloaded.storage.has('x_order_pending'),false);
+});
+
+test('a definitive database rejection releases the saved request',async()=>{
+  const app=boot({request:q=>q.rpc?{error:{code:'P0001',message:'ukuran tidak tersedia'}}:{data:[product],error:null}});
+  await app.elements.get('#checkout').emit('submit',checkoutAtPayment(app));
+  assert.equal(app.storage.has('x_order_pending'),false);
+  assert.equal(app.evaluate('pendingOrder'),null);
+  assert.match(app.elements.get('#checkout').innerHTML,/Pesanan ditolak/);
+});
+
+test('an incomplete RPC confirmation keeps the order for a safe retry',async()=>{
+  const app=boot({request:q=>q.rpc?{data:{},error:null}:{data:[product],error:null}});
+  await app.elements.get('#checkout').emit('submit',checkoutAtPayment(app));
+  assert.equal(app.evaluate('step'),3);
+  assert.ok(app.storage.has('x_order_pending'));
+});
+
+test('checkout stops before sending if the request identity cannot be persisted',async()=>{
+  const app=boot(),form=checkoutAtPayment(app);
+  const save=app.context.localStorage.setItem;
+  app.context.localStorage.setItem=(key,value)=>{if(key==='x_order_pending')throw new Error('storage disabled');save(key,value);};
+  await app.elements.get('#checkout').emit('submit',form);
+  assert.equal(app.calls.some(q=>q.rpc==='place_order'),false);
+  assert.equal(app.evaluate('pendingOrder'),null);
+  assert.equal(app.evaluate('cart.length'),1);
+  assert.match(app.elements.get('#checkout').innerHTML,/Aktifkan penyimpanan situs/);
+});
+
+function editorForm(app,name='Produk A'){
+  const form=new app.Element('af');
+  form.entries=[['n',name],['p','100000'],['s','tee'],['g','pria'],['c','rtw'],['z','M'],['x',''],['d','Draft deskripsi']];
+  return form;
+}
+
+test('a photo batch remains attached to editor A after opening B',async()=>{
+  const gate=deferred(),files=[];
+  const app=boot({upload:(name,file)=>{files.push(file.name);return files.length===1?gate.promise:Promise.resolve({error:null});}});
+  app.evaluate(`CAN=true;ALL=[{id:'B',n:'Produk B',p:100000,s:'tee'}];ED={kind:'p',id:'A',data:{n:'Produk A'}};PH=[];globalThis.originalPhotos=PH`);
+  const input=new app.Element('pf');input.files=[{name:'one.mp4',type:'video/mp4',size:1},{name:'two.mp4',type:'video/mp4',size:1}];
+  const pending=app.elements.get('#admin').emit('change',input);
+  await waitFor(()=>files.length===1);
+  const button=new app.Element();button.dataset={a:'edit',id:'B'};
+  await app.elements.get('#admin').emit('click',button);
+  gate.resolve({error:null});await pending;
+  assert.equal(app.evaluate('ED.id'),'B');
+  assert.equal(app.evaluate('PH.length'),0);
+  assert.equal(app.evaluate('originalPhotos.length'),2);
+  assert.deepEqual(files,['one.mp4','two.mp4']);
+});
+
+test('saving locks the current fieldset and rejects duplicate submits',async()=>{
+  const gate=deferred();let writes=0;
+  const app=boot({request:q=>{if(q.action==='upsert'){writes++;return gate.promise;}return {data:[],error:null};}});
+  app.evaluate("CAN=true;ED={kind:'p',id:'A',data:{n:'Produk A'}};PH=[]");
+  const fields=new app.Element();app.elements.set('#af fieldset',fields);
+  const form=editorForm(app),admin=app.elements.get('#admin');
+  const pending=admin.emit('submit',form);await waitFor(()=>writes===1);
+  assert.equal(fields.disabled,true);
+  assert.match(app.evaluate('formHTML()'),/<fieldset[^>]* disabled>/);
+  await admin.emit('submit',form);assert.equal(writes,1);
+  gate.resolve({error:null});await pending;
+  assert.equal(app.evaluate('ED'),null);
+});
+
+for(const succeeds of [true,false])test(`order status updates its cache or rolls back (${succeeds})`,async()=>{
+  const app=boot({request:q=>({data:[],error:q.action==='update'&&!succeeds?new Error('update refused'):null})});
+  app.evaluate("CAN=true;ORDERS=[{id:'order-1',no:'TEST',status:'baru',items:[]}]");
+  const input=new app.Element();input.dataset.st='order-1';input.value='dikirim';
+  await app.elements.get('#admin').emit('change',input);
+  assert.equal(app.evaluate('ORDERS[0].status'),succeeds?'dikirim':'baru');
+  assert.equal(input.value,succeeds?'dikirim':'baru');
+  assert.equal(input.disabled,false);
+  assert.match(app.evaluate('listO()'),succeeds?/<option selected>dikirim/:/<option selected>baru/);
+});
+
+for(const owner of ['products','archive','site','draft'])test(`media used by ${owner} is preserved`,async()=>{
+  const app=boot({request:q=>({data:q.table===owner?(owner==='site'?[{data:{heroM:media}}]:[{img:media}]):[],error:null})});
+  if(owner==='draft')app.evaluate(`ED={kind:'p',id:'B'};PH=[${JSON.stringify(media)}]`);
+  assert.equal(await app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`),true);
+  assert.equal(app.calls.some(q=>q.action==='removeMedia'),false);
+});
+
+for(const problem of ['error','truncated'])test(`uncertain media references prevent cleanup (${problem})`,async()=>{
+  const app=boot({request:()=>({data:[],count:problem==='truncated'?1001:0,error:problem==='error'?new Error('read failed'):null})});
+  assert.equal(await app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`),false);
+  assert.equal(app.calls.some(q=>q.action==='removeMedia'),false);
+});
+
+test('bulk deletion uses the atomic audit RPC and stops when it fails',async()=>{
+  const app=boot({request:q=>({data:[],error:q.rpc==='admin_delete_all'?new Error('audit refused'):null})});
+  app.evaluate(`CAN=true;ALL=[${JSON.stringify({...product,img:media})}]`);
+  const button=new app.Element();button.dataset={a:'delall',k:'products'};
+  await app.elements.get('#admin').emit('click',button);
+  assert.equal(app.calls.filter(q=>q.rpc==='admin_delete_all').length,1);
+  assert.equal(app.calls.some(q=>q.action==='delete'&&!q.rpc||q.action==='removeMedia'),false);
+  assert.match(app.elements.get('#admin').innerHTML,/audit refused/);
+});
+
+test('session expiry hides the editor and restores its unsaved draft after login',async()=>{
+  const app=boot();app.elements.get('#admin').hidden=false;
+  app.context.location.hash='#/admin';
+  app.evaluate("CAN=true;ED={kind:'p',id:'A',data:{n:'Old title'}};PH=[];ORDERS=[{id:'private'}]");
+  app.elements.set('#af',editorForm(app,'Unsaved title'));
+  app.evaluate('setSession(null)');
+  await new Promise(r=>setImmediate(r));
+  assert.equal(app.evaluate('ORDERS.length'),0);
+  assert.match(app.elements.get('#admin').innerHTML,/Masuk admin/);
+  assert.doesNotMatch(app.elements.get('#admin').innerHTML,/id="af"/);
+  app.evaluate('setSession({})');
+  await new Promise(r=>setImmediate(r));
+  assert.match(app.elements.get('#admin').innerHTML,/value="Unsaved title"/);
+  assert.match(app.elements.get('#admin').innerHTML,/Draft deskripsi/);
+});
+
+test('session expiry during upload preserves the fields captured before locking',async()=>{
+  const gate=deferred();let uploading=false;
+  const app=boot({upload:()=>{uploading=true;return gate.promise;}});
+  app.elements.get('#admin').hidden=false;app.context.location.hash='#/admin';
+  app.evaluate("CAN=true;ED={kind:'p',id:'A',data:{n:'Old title'}};PH=[]");
+  app.elements.set('#af',editorForm(app,'Draft before upload'));
+  const input=new app.Element('pf');input.files=[{name:'fixture.mp4',type:'video/mp4',size:1}];
+  const pending=app.elements.get('#admin').emit('change',input);
+  await waitFor(()=>uploading);
+  app.evaluate('setSession(null)');
+  gate.resolve({error:null});await pending;
+  app.evaluate('setSession({})');
+  assert.match(app.elements.get('#admin').innerHTML,/value="Draft before upload"/);
+  assert.equal(app.evaluate('PH.length'),1);
+});
+
+test('real product without description never inherits sample fabric claims',()=>{
+  const app=boot();
+  app.evaluate(`LOADED=true;ITEMS=[${JSON.stringify(product)}];renderPdp(ITEMS[0])`);
+  assert.match(app.elements.get('#pdp').innerHTML,/Deskripsi belum tersedia/);
+  assert.doesNotMatch(app.elements.get('#pdp').innerHTML,/240 gsm/);
+});
+
+test('product loading and connection errors are distinct from a confirmed 404',()=>{
+  const app=boot();
+  app.context.location.hash='#/p/missing';
+  app.evaluate('LOADED=false;route()');
+  assert.match(app.elements.get('#pdp').innerHTML,/Memuat/);
+  app.evaluate('LOADED=true;LOADERR=true;route()');
+  assert.match(app.elements.get('#pdp').innerHTML,/koneksi/);
+  assert.doesNotMatch(app.elements.get('#pdp').innerHTML,/Produk tidak ditemukan/);
+  app.evaluate('LOADERR=false;route()');
+  assert.match(app.elements.get('#pdp').innerHTML,/Produk tidak ditemukan/);
 });
