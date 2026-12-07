@@ -1,5 +1,23 @@
 # Verifikasi ulang X — 7 Desember 2026
 
+## Keranjang yang dikosongkan dan pergantian video
+
+Dua reproduksi tambahan diperbaiki. Menghapus key `x_cart` lalu menambah produk atau menekan tombol jumlah sebelum event storage diterima sebelumnya dapat mengembalikan barang lama. Mutasi sekarang memakai keranjang kosong jika key sudah hilang, tetap mempertahankan penanda pengurangan pesanan, dan berhenti apabila pembacaan penyimpanan gagal atau datanya rusak.
+
+Retry, observer, dan event video lama sebelumnya dapat memuat elemen yang sudah dilepas, menampilkan video baru sebelum siap, atau menghapus status tampil setelah video pengganti berhasil dimuat. Pergantian video kini membatalkan timer/observer dan menghentikan sumber lama; seluruh callback memeriksa kepemilikan elemen aktif. Video aktif tetap mendapat maksimal tiga percobaan ulang, dan event error berulang selama menunggu memakai satu timer.
+
+| Pemeriksaan putaran ini | Hasil aktual |
+| --- | --- |
+| JavaScript/DOM/backend fixture | **158/158 lulus**: 140 storefront dan 18 draft/keranjang, termasuk 13 regresi baru. |
+| Chrome native + backend fixture localhost | **12/12 lulus**, termasuk event, timer, dan observer video lama setelah sumber diganti atau dikosongkan. Tidak ada exception browser yang tidak tertangani. Operasi media pada skenario ini memakai fixture; decoding berkas video nyata tidak diperiksa. |
+| Situs live sebelum perbaikan putaran ini | Commit `f3bdffa` sudah berada di `origin/main`; HTML dan inline JavaScript live cocok dengan source tersebut. Beranda, GET produk/arsip/Tampilan semuanya **200**, form login admin tersedia, **0 exception browser**, **0 request tulis**. |
+| Statis | Sintaks JavaScript/runner dan `git diff --check` lulus; build/linter tidak dikonfigurasi. |
+| PostgreSQL | Tidak dijalankan ulang karena SQL tidak berubah; hasil **185 pemeriksaan** pada bagian berikut berasal dari putaran sebelumnya. |
+
+SHA-256 HTML fixture Chrome terbaru: `1164311b76626901fb5fd83c6d6b863455fde2ebfd3cf6c354aa15148c3924ae`. Seluruh proses Chrome/server dan profil sementara sendiri dibersihkan. Pemeriksaan source checkout/SQL tidak menemukan temuan tambahan yang terbukti. Perbaikan putaran ini tidak memerlukan migrasi baru; pemasangan migrasi sebelumnya dan operasi admin/checkout Supabase live masih belum diverifikasi.
+
+Bagian berikut mencatat hasil putaran sebelumnya.
+
 ## Konflik editor, katalog bertahap, dan pembatalan unggahan
 
 Tiga reproduksi tambahan telah diperbaiki. Editor produk/arsip memakai token UUID `revision` dari database dan melakukan update dengan syarat ID serta revisi masih cocok. Draft lama ditolak tanpa menimpa perubahan terbaru; produk yang dihapus tidak dibuat ulang oleh penyimpanan draft, dan token tetap berbeda jika ID tersebut dipakai kembali. Produk baru memakai insert dan ID UUID. Trigger mengganti revisi pada setiap penulisan, termasuk upsert versi lama; seluruh tab admin perlu dimuat ulang agar melakukan pemeriksaan revisi sebelum menyimpan.

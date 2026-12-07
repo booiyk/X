@@ -44,6 +44,10 @@ Editor produk/arsip kini menyimpan hanya jika token revisi masih cocok. Jika bar
 
 Produk dan arsip dibaca per halaman dengan jumlah total yang diperiksa. Jika halaman berikutnya gagal atau total berubah selama pemuatan, katalog menampilkan kegagalan tanpa menghapus keranjang. Barang yang tidak termuat dapat dihapus sendiri lewat tombol **Hapus** di drawer. Verifikasi checkout hanya meminta ID produk yang sedang dipesan.
 
+Perubahan keranjang membaca penyimpanan terbaru di dalam Web Lock. Key yang sudah dihapus dianggap keranjang kosong, termasuk saat event dari tab lain belum diterima; menambah barang atau menekan tombol jumlah pada drawer lama tidak mengembalikan isi yang sudah dibuang. Data rusak atau kegagalan membaca penyimpanan tetap menghentikan perubahan.
+
+Saat sumber video berubah, pemutaran lama dihentikan dan timer percobaan ulang serta observer dibatalkan. Event yang sudah mengantre hanya berlaku untuk instance video aktif, sehingga video lama tidak dapat menyembunyikan atau memutar ulang video penggantinya.
+
 Unggahan baru dicatat pada draft asal. Membatalkan draft atau beralih tab/editor meminta pembersihan file tersebut melalui klaim server, termasuk foto yang sudah dikeluarkan dari galeri draft. Foto asli yang tersimpan di produk tetap dipertahankan. Penyimpanan yang masih berjalan diselesaikan dahulu sebelum pembersihan; jika akses sesi berakhir atau klaim gagal, file dapat tetap tersimpan dan tidak dianggap berhasil dibersihkan.
 
 ## Pengujian lokal

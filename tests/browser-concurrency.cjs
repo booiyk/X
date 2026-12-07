@@ -313,6 +313,49 @@ async function main(){
       assert.deepEqual(state.cleanupCalls,[['browser-fixture.webp'],['browser-fixture.webp']]);
       assert.deepEqual(state.removals,[['browser-fixture.webp']]);
     });
+    await scenario('stale media events and retries cannot hide or restart a replacement video',async contextId=>{
+      const tab=await page(contextId);
+      await tab.evaluate(`(()=>{
+        const probe=window.__videoProbe={operations:[],observers:[],timers:[]};
+        const timeout=window.setTimeout.bind(window),clear=window.clearTimeout.bind(window);
+        window.setTimeout=(callback,ms,...args)=>{
+          if([1200,2400,3600].includes(ms)){const timer={id:-1-probe.timers.length,callback,ms};probe.timers.push(timer);return timer.id}
+          return timeout(callback,ms,...args);
+        };
+        window.clearTimeout=id=>{const timer=probe.timers.find(timer=>timer.id===id);if(timer)timer.cleared=true;else clear(id)};
+        window.IntersectionObserver=class {
+          constructor(callback){this.callback=callback;probe.observers.push(this)}
+          observe(){}
+          disconnect(){this.disconnected=true}
+        };
+        Object.defineProperty(HTMLMediaElement.prototype,'src',{configurable:true,get(){return this.fixtureSrc||''},set(value){this.fixtureSrc=value}});
+        HTMLMediaElement.prototype.load=function(){probe.operations.push({video:this,action:'load'})};
+        HTMLMediaElement.prototype.play=function(){probe.operations.push({video:this,action:'play'});return Promise.resolve()};
+        HTMLMediaElement.prototype.pause=function(){probe.operations.push({video:this,action:'pause'})};
+      })()`);
+      const oldURL=origin+'/old-fixture.mp4',currentURL=origin+'/current-fixture.mp4';
+      await tab.app(`setVideo(null);setVideo(${JSON.stringify(oldURL)});window.__oldVideo=document.querySelector('#film video')`);
+      await tab.evaluate(`(()=>{const probe=window.__videoProbe,observer=probe.observers[0];observer.callback([{isIntersecting:true}],observer);window.__oldVideo.dispatchEvent(new Event('error'))})()`);
+      await tab.app(`setVideo(${JSON.stringify(currentURL)});window.__currentVideo=document.querySelector('#film video')`);
+      const result=await tab.evaluate(`(()=>{
+        const probe=window.__videoProbe,old=window.__oldVideo,current=window.__currentVideo,observer=probe.observers.at(-1);
+        observer.callback([{isIntersecting:true}],observer);current.dispatchEvent(new Event('loadeddata'));
+        const before=probe.operations.filter(operation=>operation.video===old).length;
+        old.dispatchEvent(new Event('loadeddata'));old.dispatchEvent(new Event('canplay'));
+        for(let i=0;i<4;i++)old.dispatchEvent(new Event('error'));
+        probe.timers[0].callback();probe.observers[0].callback([{isIntersecting:true}],probe.observers[0]);
+        return {oldDetached:!old.isConnected,current:document.querySelector('#film video')===current,
+          ready:document.querySelector('#film').classList.contains('real')&&current.classList.contains('on'),
+          oldMediaUnchanged:probe.operations.filter(operation=>operation.video===old).length===before,
+          retryCancelled:probe.timers[0].cleared===true,observerCancelled:probe.observers[0].disconnected===true};
+      })()`);
+      assert.deepEqual(result,{oldDetached:true,current:true,ready:true,oldMediaUnchanged:true,retryCancelled:true,observerCancelled:true});
+      assert.equal(await tab.app('curV'),currentURL);
+      await tab.app('setVideo(null)');
+      await tab.evaluate("window.__currentVideo.dispatchEvent(new Event('loadeddata'));window.__currentVideo.dispatchEvent(new Event('canplay'));window.__currentVideo.dispatchEvent(new Event('error'))");
+      assert.equal(await tab.app('curV'),null);
+      assert.equal(await tab.evaluate("document.querySelector('#film video')===null&&!document.querySelector('#film').classList.contains('real')"),true);
+    });
     await scenario('two product editors reject a stale save without overwriting the newer price',async contextId=>{
       const first=await page(contextId),other=await page(contextId);
       for(const tab of [first,other]){

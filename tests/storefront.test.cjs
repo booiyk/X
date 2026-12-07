@@ -48,7 +48,7 @@ function boot({sdk=true,configured=true,missingConfig=false,clientError=false,st
   const document=new Element();
   document.body=new Element();
   document.querySelector=selector=>elements.get(selector)||null;
-  document.createElement=tag=>Object.assign(new Element(),{tagName:tag.toUpperCase()});
+  document.createElement=tag=>Object.assign(new Element(),{tagName:tag.toUpperCase()},tag.toLowerCase()==='video'?{load(){},pause(){},play(){return Promise.resolve()},removeAttribute(){}}:{});
   document.querySelectorAll=()=>[];
   for(const id of ['burger','navpanel','scrim','drawer','cartBtn','npclose','dclose','dgo','cn','dsum','ditems','home','shop','pdp','kr','admin','checkout','legal','film','hM','hW','cookie','cookieOk'])elements.set('#'+id,new Element(id));
   async function dispatch(query){
@@ -86,7 +86,7 @@ function boot({sdk=true,configured=true,missingConfig=false,clientError=false,st
     IntersectionObserver:class {observe(){} unobserve(){} disconnect(){}},
     localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
     FormData:class extends Map {constructor(form){super(form.entries);}},
-    setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},addEventListener(type,fn){(windowEvents[type]??=[]).push(fn);},scrollTo(){},
+    setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},clearTimeout:id=>{if(timers[id-1])timers[id-1].cleared=true},addEventListener(type,fn){(windowEvents[type]??=[]).push(fn);},scrollTo(){},
     navigator:{locks},crypto:webcrypto,TextEncoder,URL,console:{error(){}},X_CONFIG:configured?{SUPABASE_URL:'https://example.invalid',SUPABASE_ANON_KEY:'test-placeholder'}:{}
   };
   context.window=context;
@@ -99,7 +99,91 @@ function boot({sdk=true,configured=true,missingConfig=false,clientError=false,st
   return {evaluate:context.evaluate,storage,calls,timers,elements,context,Element,emitWindow};
 }
 
+function videoFixture(){
+  const app=boot(),film=app.elements.get('#film'),observers=[],operations=[];
+  app.evaluate('setVideo(null)');film.children=[];
+  const create=app.context.document.createElement;
+  app.context.document.createElement=tag=>{
+    const node=create(tag);
+    if(tag.toLowerCase()==='video')Object.assign(node,{
+      load(){operations.push({node,action:'load',src:this.src||null})},
+      play(){operations.push({node,action:'play'});return Promise.resolve()},
+      pause(){operations.push({node,action:'pause'})},
+      removeAttribute(name){delete this[name]},
+      remove(){film.children=film.children.filter(child=>child!==this)}
+    });
+    return node;
+  };
+  app.context.IntersectionObserver=class {
+    constructor(callback){this.callback=callback;observers.push(this)}
+    observe(){}
+    disconnect(){this.disconnected=true}
+  };
+  return {...app,film,observers,operations,setVideo(src){app.evaluate(`setVideo(${JSON.stringify(src)})`);return film.children.at(-1)},intersect(observer=observers.at(-1)){observer.callback([{isIntersecting:true}],observer)}};
+}
+
 test('inline JavaScript compiles',()=>{new vm.Script(source);});
+
+test('callbacks queued by an old video cannot alter or restart its replacement',async()=>{
+  const app=videoFixture(),old=app.setVideo('https://example.invalid/old.mp4');
+  app.intersect();await old.emit('error');
+  const retry=app.timers.find(timer=>timer.ms===1200),oldObserver=app.observers.at(-1);
+  const current=app.setVideo('https://example.invalid/current.mp4');app.intersect();await current.emit('loadeddata');
+  assert.equal(retry.cleared,true);assert.equal(oldObserver.disconnected,true);
+  const oldOperations=app.operations.filter(operation=>operation.node===old).length;
+  await old.emit('loadeddata');await old.emit('canplay');
+  for(let i=0;i<4;i++)await old.emit('error');
+  retry.fn();app.intersect(oldObserver);
+  assert.equal(app.evaluate('curV'),'https://example.invalid/current.mp4');
+  assert.equal(app.film.classList.contains('real'),true);assert.equal(current.classList.contains('on'),true);
+  assert.deepEqual(app.film.children,[current]);
+  assert.equal(app.operations.filter(operation=>operation.node===old).length,oldOperations);
+});
+
+test('a replaced observer and loadeddata cannot reveal an unloaded current video',async()=>{
+  const app=videoFixture(),old=app.setVideo('https://example.invalid/never-visible.mp4'),observer=app.observers.at(-1);
+  const current=app.setVideo('https://example.invalid/next.mp4');
+  const oldOperations=app.operations.filter(operation=>operation.node===old).length;
+  assert.equal(observer.disconnected,true);app.intersect(observer);await old.emit('loadeddata');
+  assert.equal(app.operations.filter(operation=>operation.node===old).length,oldOperations);
+  assert.equal(app.film.classList.contains('real'),false);assert.equal(current.classList.contains('on'),false);
+  app.intersect();await current.emit('canplay');await current.emit('loadeddata');
+  assert.equal(app.film.classList.contains('real'),true);assert.equal(current.classList.contains('on'),true);
+});
+
+test('clearing the video cancels retries and leaves old callbacks inactive',async()=>{
+  const app=videoFixture(),old=app.setVideo('https://example.invalid/old.mp4');
+  app.intersect();await old.emit('error');const retry=app.timers.find(timer=>timer.ms===1200),observer=app.observers.at(-1);
+  app.setVideo(null);const oldOperations=app.operations.filter(operation=>operation.node===old).length;
+  retry.fn();app.intersect(observer);await old.emit('loadeddata');await old.emit('canplay');await old.emit('error');
+  assert.equal(retry.cleared,true);assert.equal(observer.disconnected,true);
+  assert.equal(app.evaluate('curV'),null);assert.deepEqual(app.film.children,[]);assert.equal(app.film.classList.contains('real'),false);
+  assert.equal(app.operations.filter(operation=>operation.node===old).length,oldOperations);
+});
+
+test('the current video retries normally and selecting its same source preserves it',async()=>{
+  const app=videoFixture(),current=app.setVideo('https://example.invalid/current.mp4');app.intersect();
+  await current.emit('error');const retry=app.timers.find(timer=>timer.ms===1200),before=app.operations.length;
+  assert.equal(app.setVideo('https://example.invalid/current.mp4'),current);
+  assert.notEqual(retry.cleared,true);assert.equal(app.observers.length,1);retry.fn();
+  assert.ok(app.operations.slice(before).some(operation=>operation.action==='load'&&operation.src==='https://example.invalid/current.mp4'));
+  await current.emit('canplay');await current.emit('loadeddata');
+  assert.equal(app.evaluate('curV'),'https://example.invalid/current.mp4');assert.equal(app.film.classList.contains('real'),true);
+  assert.ok(app.operations.some(operation=>operation.node===current&&operation.action==='play'));
+});
+
+test('duplicate video errors share one retry and the third failed retry ends playback',async()=>{
+  const app=videoFixture(),src='https://example.invalid/current.mp4',current=app.setVideo(src);app.intersect();
+  await current.emit('loadeddata');await current.emit('error');await current.emit('error');
+  assert.equal(app.timers.filter(timer=>timer.ms===1200).length,1);
+  for(const delay of [1200,2400,3600]){
+    const retry=app.timers.find(timer=>timer.ms===delay);assert.ok(retry);retry.fn();await current.emit('error');
+  }
+  assert.equal(app.evaluate('curV'),null);assert.deepEqual(app.film.children,[]);assert.equal(app.film.classList.contains('real'),false);
+  const operations=app.operations.length;await current.emit('loadeddata');await current.emit('canplay');await current.emit('error');
+  assert.equal(app.operations.length,operations);assert.equal(app.film.classList.contains('real'),false);
+  assert.notEqual(app.setVideo(src),current);assert.equal(app.evaluate('curV'),src);
+});
 
 for(const options of [{sdk:false},{clientError:true}]) {
   test(`backend unavailable preserves saved cart (${JSON.stringify(options)})`,()=>{

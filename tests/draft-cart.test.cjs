@@ -40,6 +40,70 @@ async function uploadPhoto(app,name='draft.mp4'){
 const click=(app,dataset)=>app.elements.get('#admin').emit('click',Object.assign(new app.Element(),{dataset}));
 const removals=app=>app.calls.filter(q=>q.action==='removeMedia').flatMap(q=>q.paths);
 const mediaName=value=>decodeURIComponent(new URL(value).pathname.split('/').at(-1));
+const oldCartItem={id:'cart-old',z:'M',q:1},newCartItem={id:'cart-new',z:'M',q:1};
+function cartFixture(state){
+  const app=boot(state===undefined?{}:{stored:{x_cart:JSON.stringify(state)}});
+  const next={...original,id:newCartItem.id},previous={...original,id:oldCartItem.id};
+  app.evaluate(`LOADED=true;ITEMS=${JSON.stringify([previous,next])};pI=${JSON.stringify(next)};selZ='M'`);
+  return app;
+}
+async function addCartProduct(app){
+  const button=new app.Element('add');button.closest=selector=>selector==='#add'?button:null;
+  await app.elements.get('#pdp').onclick({target:button});
+  return button;
+}
+const storedCart=app=>{const state=JSON.parse(app.storage.get('x_cart'));return Array.isArray(state)?state:state.items};
+
+for(const removal of ['removeItem','clear']){
+  const erase=app=>removal==='removeItem'?app.context.localStorage.removeItem('x_cart'):app.storage.clear();
+  test(`adding a product after ${removal} ignores the old cart before its storage event arrives`,async()=>{
+    const app=cartFixture([oldCartItem]);erase(app);
+    assert.equal(app.evaluate('cart[0].id'),oldCartItem.id);
+    await addCartProduct(app);
+    assert.deepEqual(storedCart(app),[newCartItem]);
+    assert.deepEqual(JSON.parse(app.evaluate('JSON.stringify(cart)')),[newCartItem]);
+  });
+  test(`a stale drawer quantity button cannot restore a cart after ${removal}`,async()=>{
+    const app=cartFixture([oldCartItem]);erase(app);
+    const button=Object.assign(new app.Element(),{dataset:{k:'0',d:'1'}});
+    await app.elements.get('#ditems').onclick({target:button});
+    assert.deepEqual(storedCart(app),[]);
+    assert.equal(app.evaluate('cart.length'),0);
+  });
+}
+
+test('the first product can be added when no cart has been stored yet',async()=>{
+  const app=cartFixture();
+  assert.equal(app.storage.has('x_cart'),false);
+  await addCartProduct(app);
+  assert.deepEqual(storedCart(app),[newCartItem]);
+});
+
+test('adding a product keeps the applied order marker and its retry remains idempotent',async()=>{
+  const app=cartFixture({items:[oldCartItem],appliedRequestId:'applied-order'});
+  await addCartProduct(app);
+  const before=app.storage.get('x_cart');
+  assert.deepEqual(JSON.parse(before),{items:[oldCartItem,newCartItem],appliedRequestId:'applied-order'});
+  await app.evaluate("updateCart(()=>{throw new Error('Already applied cart mutation must not run')},'applied-order')");
+  assert.equal(app.storage.get('x_cart'),before);
+});
+
+test('adding a product never overwrites a malformed saved cart',async()=>{
+  const app=cartFixture([oldCartItem]);app.storage.set('x_cart','{invalid');
+  const button=await addCartProduct(app);
+  assert.equal(app.storage.get('x_cart'),'{invalid');
+  assert.deepEqual(JSON.parse(app.evaluate('JSON.stringify(cart)')),[oldCartItem]);
+  assert.ok(button.textContent);assert.notEqual(button.textContent,'Ditambahkan');
+});
+
+test('a failed cart read stops the add handler without writing old memory back',async()=>{
+  const app=cartFixture([oldCartItem]),before=app.storage.get('x_cart');
+  app.context.localStorage.getItem=()=>{throw new Error('Fixture cart read refused')};
+  const button=await addCartProduct(app);
+  assert.equal(app.storage.get('x_cart'),before);
+  assert.deepEqual(JSON.parse(app.evaluate('JSON.stringify(cart)')),[oldCartItem]);
+  assert.equal(button.textContent,'Fixture cart read refused');
+});
 
 test('a successful partial catalogue response preserves omitted cart entries',async()=>{
   const cart=[{id:'first-page',z:'M',q:1},{id:'later-page',z:'L',q:2}];
