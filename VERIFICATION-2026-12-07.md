@@ -1,5 +1,11 @@
 # Verifikasi ulang X — 7 Desember 2026
 
+## Perbaikan dropdown header
+
+Dropdown desktop sebelumnya tetap terbuka setelah kategori dipilih karena `:hover` dan `:focus-within` masih aktif. Status penutupan sekarang mengalahkan kedua pemicu tersebut; dropdown dapat dibuka kembali lewat pointer, fokus dari luar, Enter, atau panah bawah. Fokus kembali ke pemicu saat pilihan selesai atau Escape ditekan, dan pemilihan kategori yang sama juga menutup menu tanpa bergantung pada `hashchange`.
+
+Verifikasi terbaru: **85/85 tes JavaScript dan 7/7 skenario Chrome lulus**. Pengujian baru mencakup mouse desktop, kategori sama, keyboard, Escape, perpindahan menu, serta sentuhan mobile pada viewport 390 × 844; header terlihat setelah panel ditutup dan tidak ditemukan overflow horizontal mobile. Sintaks runner dan `git diff --check` lulus; build/linter tidak dikonfigurasi. SQL tidak berubah dan pemeriksaan PostgreSQL di bawah merupakan hasil putaran sebelumnya. Semua pengujian browser memakai fixture localhost; proses dan profil sementara sendiri telah dibersihkan.
+
 ## Pembaruan Tampilan lintas perangkat
 
 Celah yang tersisa setelah `b6358fe` telah diperbaiki pada source dan SQL lokal. `admin_set_site(p_key,p_value)` memeriksa hak admin, mengunci baris konfigurasi di database, lalu mengubah satu slot. Konfigurasi pertama juga dilindungi dari insert bersamaan. Slot yang diterima adalah `heroM`, `heroW`, `video`, dan `videoM`; nilai harus URL HTTPS, sedangkan `null` mengembalikan slot ke bawaan. Fungsi mengembalikan konfigurasi baru dan referensi slot sebelumnya untuk pembersihan media.

@@ -30,10 +30,10 @@ button{background:none;border:0;cursor:pointer;padding:0}
 
 /* ===== header ===== */
 header{position:fixed;top:env(safe-area-inset-top,0px);left:0;right:0;z-index:20;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:0 40px;height:64px;background:transparent;color:#fff;transition:background .3s,color .3s,opacity .2s}
-header:has(.hn-drop:hover){background:#000}
+header:has(.hn-drop:not(.dismissed):hover),header:has(.hn-drop:not(.dismissed):focus-within){background:#000}
 body.lock header{opacity:0;pointer-events:none}
 body.light header{background:#fff;color:#111}
-body.light header:has(.hn-drop:hover){background:#fff}
+body.light header:has(.hn-drop:not(.dismissed):hover),body.light header:has(.hn-drop:not(.dismissed):focus-within){background:#fff}
 
 .burger{display:none;grid-column:1;justify-self:start;flex-direction:column;justify-content:center;align-items:center;gap:6px;width:30px;height:30px;padding:0;color:inherit;background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .burger span{display:block;height:1.5px;width:100%;background:currentColor;transition:transform .3s,width .3s;transform-origin:center}
@@ -66,7 +66,7 @@ body.light header:has(.hn-drop:hover){background:#fff}
   transition:opacity .2s,visibility 0s .2s;
 }
 body.light .hn-menu{background:#fff;}
-.hn-drop:hover .hn-menu,.hn-drop:focus-within .hn-menu{opacity:1;visibility:visible;transition:opacity .2s,visibility 0s}
+.hn-drop:not(.dismissed):hover .hn-menu,.hn-drop:not(.dismissed):focus-within .hn-menu{opacity:1;visibility:visible;transition:opacity .2s,visibility 0s}
 
 /* Item di dalam Dropdown (Clean Text Hover) */
 .hn-menu a{
@@ -645,6 +645,23 @@ function initReveal(){
 function lockScroll(on){
   document.body.classList.toggle('lock',on);
 }
+
+/* ===== dropdown desktop ===== */
+document.querySelectorAll('.hn-drop').forEach(drop=>{
+  const dismiss=()=>{
+    drop.classList.add('dismissed');
+    if(drop.contains(document.activeElement))drop.focus({preventScroll:true});
+  };
+  drop.addEventListener('click',e=>{if(e.target.closest('.hn-menu a'))dismiss()});
+  drop.addEventListener('pointerenter',()=>drop.classList.remove('dismissed'));
+  drop.addEventListener('focusin',e=>{if(!drop.contains(e.relatedTarget))drop.classList.remove('dismissed')});
+  drop.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){e.preventDefault();dismiss()}
+    else if(e.target===drop&&['Enter',' ','ArrowDown'].includes(e.key)){
+      e.preventDefault();drop.classList.remove('dismissed');drop.querySelector('.hn-menu a')?.focus();
+    }
+  });
+});
 
 /* ===== focus trap ===== */
 let trapEl=null,trapPrev=null;

@@ -88,7 +88,7 @@ async function main(){
   assert.ok(existsSync(chrome),'Pass the path of an already installed Chrome as the first argument');
   const temporary=mkdtempSync(join(tmpdir(),'x-browser-concurrency-'));
   const applicationHTML=fixtureHTML();
-  let browser,child,childExited=false,state=newState();
+  let browser,child,childExited=false,state=newState(),scenarios=0;
   const runtimeErrors=[],blockedRequests=[];
   const server=createServer(async(req,res)=>{
     try{
@@ -159,7 +159,7 @@ async function main(){
     }
     async function scenario(label,run){
       state=newState();const {browserContextId}=await browser.send('Target.createBrowserContext');
-      try{await run(browserContextId);console.log('PASS '+label);}
+      try{await run(browserContextId);++scenarios;console.log('PASS '+label);}
       finally{state.holdOrders=false;for(const resume of [...state.waitingOrders.splice(0),...state.waitingConfig.splice(0)])resume();await browser.send('Target.disposeBrowserContext',{browserContextId});}
     }
     async function preparePayment(tab,items){
@@ -176,6 +176,67 @@ async function main(){
     async function uploadAppearance(tab,key,name){
       await tab.evaluate(`(()=>{const input=document.querySelector('[data-cfg="${key}"]');const transfer=new DataTransfer();transfer.items.add(new File(['fixture-video'],'${name}',{type:'video/mp4'}));input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
     }
+    async function center(tab,selector){
+      return tab.evaluate(`(()=>{const rect=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:rect.x+rect.width/2,y:rect.y+rect.height/2}})()`);
+    }
+    async function mouse(tab,selector,click=false){
+      const point=await center(tab,selector);
+      await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+      if(click){
+        await tab.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
+        await tab.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
+      }
+    }
+    async function key(tab,value,code){
+      await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:value,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code});
+      await tab.send('Input.dispatchKeyEvent',{type:'keyUp',key:value,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code});
+    }
+    const menuVisible=(tab,index,visible)=>tab.evaluate(`getComputedStyle(document.querySelectorAll('.hn-menu')[${index}]).visibility===${JSON.stringify(visible?'visible':'hidden')}`);
+    await scenario('desktop dropdown closes after selection and reopens with mouse or keyboard',async contextId=>{
+      const tab=await page(contextId);
+      await tab.send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+      const trigger='.hn-drop:first-child',link=trigger+' .hn-menu a[href="#/pria/rtw"]';
+      for(let i=0;i<2;i++){
+        await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:10,y:120});
+        await mouse(tab,trigger);await until(()=>menuVisible(tab,0,true),'desktop dropdown opens');
+        await mouse(tab,link,true);
+        await until(()=>tab.evaluate('location.hash==="#/pria/rtw"'),'selected category loads');
+        await until(()=>menuVisible(tab,0,false),'dropdown closes even for the current category');
+        assert.equal(await tab.evaluate('getComputedStyle(document.querySelector("header")).opacity'),'1');
+      }
+      await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:10,y:120});
+      await tab.evaluate('document.querySelector("#cartBtn").focus();document.querySelector(".hn-drop").focus()');
+      await until(()=>menuVisible(tab,0,true),'keyboard focus opens dropdown');
+      await key(tab,'ArrowDown',40);await key(tab,'Enter',13);
+      await until(()=>tab.evaluate('location.hash==="#/pria/baru"'),'keyboard selection loads');
+      await until(()=>menuVisible(tab,0,false),'keyboard selection closes dropdown');
+      assert.equal(await tab.evaluate('document.activeElement===document.querySelector(".hn-drop")'),true);
+      await key(tab,'Enter',13);await until(()=>menuVisible(tab,0,true),'Enter reopens closed dropdown');
+      await key(tab,'Enter',13);await until(()=>menuVisible(tab,0,false),'same category closes without hash change');
+      await key(tab,'Tab',9);await until(()=>menuVisible(tab,1,true),'Tab opens the next navigation menu');
+      await key(tab,'Escape',27);await until(()=>menuVisible(tab,1,false),'Escape closes dropdown');
+      await mouse(tab,'.hn-drop:last-child');await until(()=>menuVisible(tab,2,true),'another menu still opens');
+      await mouse(tab,'.hn-drop:last-child .hn-menu a[href="#/wanita/tas"]',true);
+      await until(()=>menuVisible(tab,2,false),'another menu closes after selection');
+      assert.equal(await tab.evaluate('location.hash'),'#/wanita/tas');
+    });
+    await scenario('mobile navigation closes after selecting a category including the current one',async contextId=>{
+      const tab=await page(contextId);
+      await tab.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+      await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+      const tap=async selector=>{
+        await tab.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...await center(tab,selector),radiusX:1,radiusY:1,force:1}]});
+        await tab.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      };
+      for(let i=0;i<2;i++){
+        await tap('#burger');await until(()=>tab.evaluate('document.querySelector("#navpanel").classList.contains("on")'),'mobile panel opens');
+        if(!await tab.evaluate('document.querySelector(".npnav details").open'))await tap('.npnav summary');
+        await tap('.npnav a[href="#/pria/rtw"]');
+        await until(()=>tab.evaluate('location.hash==="#/pria/rtw"&&!document.querySelector("#navpanel").classList.contains("on")&&!document.body.classList.contains("lock")'),'mobile selection closes panel and unlocks page');
+        await until(()=>tab.evaluate('getComputedStyle(document.querySelector("header")).opacity==="1"'),'header is visible again');
+      }
+      assert.equal(await tab.evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
+    });
     await scenario('old receipt does not confirm a new purchase without sending it',async contextId=>{
       const first=await page(contextId),other=await page(contextId);
       await preparePayment(first,[{id:'live',z:'M',q:1}]);await submit(first);
@@ -245,7 +306,7 @@ async function main(){
       assert.deepEqual(await first.app('readCart()'),[]);
     });
     assert.deepEqual(runtimeErrors,[],'No uncaught browser exceptions');
-    console.log('5 browser concurrency scenarios passed; external requests blocked; no production services used.');
+    console.log(scenarios+' browser scenarios passed; external requests blocked; no production services used.');
     console.log('Fixture HTML SHA-256: '+createHash('sha256').update(applicationHTML).digest('hex'));
   }finally{
     if(state){state.holdOrders=false;for(const resume of [...state.waitingOrders.splice(0),...state.waitingConfig.splice(0)])resume();}
