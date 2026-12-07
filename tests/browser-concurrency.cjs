@@ -1,0 +1,244 @@
+const assert = require('node:assert/strict');
+const {spawn} = require('node:child_process');
+const {createHash} = require('node:crypto');
+const {createServer} = require('node:http');
+const {readFileSync,existsSync,mkdtempSync,rmSync} = require('node:fs');
+const {tmpdir} = require('node:os');
+const {join,resolve} = require('node:path');
+
+// Browser nyata, backend fixture localhost, tanpa dependency atau data production.
+const root=resolve(__dirname,'..');
+const chrome=process.argv[2]||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const products=['live','next'].map((id,index)=>({id,n:'Browser fixture '+id,p:100000+index*10000,g:'pria',c:'rtw',s:'tee',z:['M'],nw:true,hidden:false}));
+const customer={email:'customer@example.invalid',ln:'Browser fixture',address:'Fixture address',city:'Fixture city',prov:'Bali',zip:'12345',phone:'0000000000',country:'Indonesia',pay:'QRIS'};
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+
+class CDP {
+  constructor(socket){
+    this.socket=socket;this.sequence=0;this.pending=new Map();this.listeners=[];
+    socket.addEventListener('message',({data})=>{
+      const message=JSON.parse(data);
+      if(message.id){const waiter=this.pending.get(message.id);if(!waiter)return;this.pending.delete(message.id);clearTimeout(waiter.timer);message.error?waiter.reject(new Error(message.error.message)):waiter.resolve(message.result);}
+      else for(const listener of this.listeners)listener(message);
+    });
+    socket.addEventListener('close',()=>{for(const waiter of this.pending.values()){clearTimeout(waiter.timer);waiter.reject(new Error('Chrome connection closed'));}this.pending.clear();});
+  }
+  static async connect(url){
+    const socket=new WebSocket(url);
+    await new Promise((resolve,reject)=>{socket.addEventListener('open',resolve,{once:true});socket.addEventListener('error',()=>reject(new Error('Could not connect to Chrome')),{once:true});});
+    return new CDP(socket);
+  }
+  send(method,params={},sessionId){
+    const id=++this.sequence;
+    return new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>{this.pending.delete(id);reject(new Error('CDP timeout: '+method));},15000);
+      this.pending.set(id,{resolve,reject,timer});
+      this.socket.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));
+    });
+  }
+}
+
+async function until(check,label){
+  const deadline=Date.now()+12000;
+  while(Date.now()<deadline){if(await check())return;await delay(30);}
+  throw new Error('Timeout: '+label);
+}
+
+function fixtureScript(){
+  return `window.X_CONFIG={SUPABASE_URL:location.origin,SUPABASE_ANON_KEY:'browser-fixture'};
+window.supabase={createClient(){
+  const run=query=>fetch('/fixture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(query)}).then(response=>response.json());
+  return {
+    from(table){
+      const query={table,action:'select'},builder={then(resolve,reject){return run(query).then(resolve,reject)}};
+      for(const name of ['select','order','eq','maybeSingle','insert','upsert','update','delete','not'])builder[name]=(...args)=>{
+        if(['insert','upsert','update','delete'].includes(name)){query.action=name;query.value=args[0]}
+        if(name==='select')query.exact=args[1]?.count==='exact';
+        if(name==='maybeSingle')query.single=true;
+        return builder;
+      };
+      return builder;
+    },
+    rpc(name,args){return run({rpc:name,args})},
+    auth:{getSession:async()=>({data:{session:null},error:null}),onAuthStateChange(){return {data:{subscription:{unsubscribe(){}}}}},signOut:async()=>({error:null})},
+    storage:{from(){return {
+      upload:(name,file)=>run({upload:name,type:file.type}),
+      remove:paths=>run({remove:paths}),
+      getPublicUrl:name=>({data:{publicUrl:location.origin+'/media/'+encodeURIComponent(name)}})
+    }}}
+  };
+}};
+`;
+}
+
+function fixtureHTML(){
+  const original=readFileSync(join(root,'index.html'),'utf8');
+  const match=original.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(match,'Inline application script exists');
+  const marker=match[1].lastIndexOf('\n});');
+  assert.ok(marker>0,'Application closure exists');
+  const script=match[1].slice(0,marker)+'\nwindow.__app=expression=>eval(expression);'+match[1].slice(marker);
+  return original.replace(/<script\b[^>]*\bsrc=[^>]*>[\s\S]*?<\/script>/gi,'').replace(match[0],'<script>'+fixtureScript()+script+'</script>');
+}
+
+function newState(){return {orders:new Map(),orderCalls:[],config:{},configWrites:[],uploads:[],failUploadSuffix:null,waitingOrders:[],holdOrders:false};}
+
+async function main(){
+  assert.equal(typeof WebSocket,'function','Use Node.js with native WebSocket (Node 24 recommended)');
+  assert.ok(existsSync(chrome),'Pass the path of an already installed Chrome as the first argument');
+  const temporary=mkdtempSync(join(tmpdir(),'x-browser-concurrency-'));
+  const applicationHTML=fixtureHTML();
+  let browser,child,childExited=false,state=newState();
+  const runtimeErrors=[],blockedRequests=[];
+  const server=createServer(async(req,res)=>{
+    try{
+      if(req.url==='/fixture'&&req.method==='POST'){
+        let body='';for await(const chunk of req)body+=chunk;
+        const query=JSON.parse(body);let result={data:null,error:null};
+        if(query.rpc==='place_order'){
+          state.orderCalls.push(query.args);
+          const {p_request_id:id,p_order:order}=query.args;
+          const prior=state.orders.get(id);
+          if(prior&&JSON.stringify(prior)!==JSON.stringify(order))result={data:null,error:{code:'P0001',message:'request reused'}};
+          else{state.orders.set(id,order);result.data={no:order.no};}
+          if(state.holdOrders)await new Promise(resolve=>state.waitingOrders.push(resolve));
+        }else if(query.upload){state.uploads.push(query.upload);if(state.failUploadSuffix&&query.upload.endsWith(state.failUploadSuffix))result.error={message:'Fixture upload refused'};}
+        else if(query.table==='products')result.data=products;
+        else if(query.table==='site'&&query.action==='upsert'){state.config={...query.value.data};state.configWrites.push({...state.config});}
+        else if(query.table==='site')result.data=query.single?{id:'config',data:{...state.config}}:[{id:'config',data:{...state.config}}];
+        else result.data=[];
+        if(query.exact)result.count=result.data.length;
+        res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(result));return;
+      }
+      if(req.url?.split('?')[0]==='/'){
+        res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; media-src 'self' blob:; font-src 'self'; frame-src 'none'; base-uri 'self'"});
+        res.end(applicationHTML);return;
+      }
+      res.writeHead(204);res.end();
+    }catch(error){res.writeHead(500,{'Content-Type':'application/json'});res.end(JSON.stringify({error:{message:error.message}}));}
+  });
+  try{
+    await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+    const origin='http://127.0.0.1:'+server.address().port;
+    child=spawn(chrome,['--headless=new','--disable-gpu','--disable-background-networking','--disable-sync','--disable-extensions','--disable-component-update','--no-first-run','--no-default-browser-check','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+temporary,'about:blank'],{stdio:'ignore'});
+    child.once('exit',()=>{childExited=true;});
+    child.once('error',()=>{childExited=true;});
+    const portFile=join(temporary,'DevToolsActivePort');
+    await until(()=>{if(childExited)throw new Error('Chrome exited before debugging became available');return existsSync(portFile);},'Chrome debugging startup');
+    const [port,endpoint]=readFileSync(portFile,'utf8').trim().split('\n');
+    browser=await CDP.connect('ws://127.0.0.1:'+port+endpoint);
+    browser.listeners.push(message=>{
+      if(message.method==='Runtime.exceptionThrown')runtimeErrors.push(message.params.exceptionDetails.exception?.description||message.params.exceptionDetails.text);
+      if(message.method==='Fetch.requestPaused'){
+        const url=message.params.request.url;
+        const allowed=url.startsWith(origin+'/')||url.startsWith('data:')||url.startsWith('blob:')||url==='about:blank';
+        if(!allowed)blockedRequests.push(new URL(url).origin);
+        void browser.send(allowed?'Fetch.continueRequest':'Fetch.failRequest',{requestId:message.params.requestId,...(!allowed?{errorReason:'BlockedByClient'}:{})},message.sessionId).catch(()=>{});
+      }
+    });
+    async function page(contextId){
+      const {targetId}=await browser.send('Target.createTarget',{url:'about:blank',browserContextId:contextId});
+      const {sessionId}=await browser.send('Target.attachToTarget',{targetId,flatten:true});
+      const send=(method,params)=>browser.send(method,params,sessionId);
+      await send('Runtime.enable');await send('Page.enable');await send('Fetch.enable',{patterns:[{urlPattern:'*'}]});
+      await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+      const evaluate=async expression=>{
+        const result=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+        if(result.exceptionDetails)throw new Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);
+        return result.result.value;
+      };
+      const app=expression=>evaluate('window.__app('+JSON.stringify(expression)+')');
+      await send('Page.navigate',{url:origin+'/'});
+      await until(()=>evaluate('typeof window.__app==="function"&&window.__app("LOADED&&!LOADERR")'),'fixture application ready');
+      return {evaluate,app,send};
+    }
+    async function scenario(label,run){
+      state=newState();const {browserContextId}=await browser.send('Target.createBrowserContext');
+      try{await run(browserContextId);console.log('PASS '+label);}
+      finally{state.holdOrders=false;for(const resume of state.waitingOrders.splice(0))resume();await browser.send('Target.disposeBrowserContext',{browserContextId});}
+    }
+    async function preparePayment(tab,items){
+      await tab.app(`(async()=>{await updateCart(()=>${JSON.stringify(items)});info=${JSON.stringify(customer)};ship=25000;step=3;location.hash='#/checkout';route(true)})()`);
+      await until(()=>tab.evaluate('!!document.querySelector("#f3")'),'payment form visible');
+    }
+    async function submit(tab){await tab.evaluate('document.querySelector("#f3").requestSubmit()');}
+    async function addProduct(tab,id){
+      await tab.app(`location.hash='#/p/${id}';route(true)`);
+      await tab.evaluate('document.querySelector("#add").click()');
+    }
+    async function waitForQuantity(tab,id,quantity){await until(()=>tab.app(`readCart()?.find(item=>item.id===${JSON.stringify(id)})?.q===${quantity}`),'cart quantity '+id+'='+quantity);}
+    async function appearance(tab){await tab.app("setSession({user:{id:'browser-admin'}});AT='tampilan';location.hash='#/admin';route(true)");}
+    async function uploadAppearance(tab,key,name){
+      await tab.evaluate(`(()=>{const input=document.querySelector('[data-cfg="${key}"]');const transfer=new DataTransfer();transfer.items.add(new File(['fixture-video'],'${name}',{type:'video/mp4'}));input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    }
+    await scenario('old receipt does not confirm a new purchase without sending it',async contextId=>{
+      const first=await page(contextId),other=await page(contextId);
+      await preparePayment(first,[{id:'live',z:'M',q:1}]);await submit(first);
+      await until(()=>first.app('step===4'),'first order confirmed');
+      const receipt=await first.evaluate('JSON.parse(localStorage.getItem("x_order_result"))');
+      await addProduct(other,'next');await waitForQuantity(other,'next',1);
+      await preparePayment(other,await other.app('readCart()'));await submit(other);
+      await until(()=>other.app('step===4'),'new purchase in the already open second tab confirmed');
+      assert.equal(state.orderCalls.length,2);assert.equal(state.orders.size,2);
+      assert.equal(state.orderCalls[1].p_order.items[0].id,'next');
+      assert.notEqual(await other.app('orderNo'),receipt.no);
+      assert.deepEqual(await other.app('readCart()'),[]);
+    });
+    await scenario('held checkout preserves quantities and other products added in another tab',async contextId=>{
+      const first=await page(contextId),other=await page(contextId);
+      await preparePayment(first,[{id:'live',z:'M',q:1}]);state.holdOrders=true;await submit(first);
+      await until(()=>state.waitingOrders.length===1,'held order response');
+      await addProduct(other,'next');await waitForQuantity(other,'next',1);
+      await addProduct(other,'next');await waitForQuantity(other,'next',2);
+      await addProduct(other,'live');await waitForQuantity(other,'live',2);
+      state.holdOrders=false;for(const resume of state.waitingOrders.splice(0))resume();
+      await until(()=>first.app('step===4'),'held order confirmed');
+      const cart=await first.app('readCart()');
+      assert.deepEqual(cart.slice().sort((a,b)=>a.id.localeCompare(b.id)),[{id:'live',z:'M',q:1},{id:'next',z:'M',q:2}]);
+      assert.equal(state.orderCalls[0].p_order.items[0].q,1);assert.equal(state.orders.size,1);
+    });
+    await scenario('concurrent Appearance uploads retain both different slots',async contextId=>{
+      const first=await page(contextId),other=await page(contextId);
+      for(const tab of [first,other])await appearance(tab);
+      await Promise.all([uploadAppearance(first,'video','desktop.mp4'),uploadAppearance(other,'videoM','mobile.mp4')]);
+      await until(()=>state.configWrites.length===2,'both Appearance saves');
+      assert.match(state.config.video,/desktop\.mp4$/);assert.match(state.config.videoM,/mobile\.mp4$/);
+      assert.equal(state.uploads.length,2);
+      assert.ok(Object.hasOwn(state.configWrites[1],'video')&&Object.hasOwn(state.configWrites[1],'videoM'));
+    });
+    await scenario('one refused Appearance upload leaves the other successful slot intact',async contextId=>{
+      const first=await page(contextId),other=await page(contextId);
+      for(const tab of [first,other])await appearance(tab);
+      state.failUploadSuffix='desktop.mp4';
+      await Promise.all([uploadAppearance(first,'video','desktop.mp4'),uploadAppearance(other,'videoM','mobile.mp4')]);
+      await until(()=>state.uploads.length===2&&state.configWrites.length===1,'one failed and one successful Appearance upload');
+      await until(()=>first.evaluate('document.querySelector("#admin").textContent.includes("Fixture upload refused")'),'refused upload displayed');
+      assert.equal(state.config.video,undefined);assert.match(state.config.videoM,/mobile\.mp4$/);
+      assert.equal(state.configWrites.length,1);
+    });
+    await scenario('two tabs submitting the same cart create one order and share its receipt',async contextId=>{
+      const first=await page(contextId),other=await page(contextId),cart=[{id:'live',z:'M',q:1}];
+      await preparePayment(first,cart);await preparePayment(other,cart);
+      state.holdOrders=true;await submit(first);await until(()=>state.waitingOrders.length===1,'first tab order response held');
+      await submit(other);
+      await until(()=>other.evaluate('navigator.locks.query().then(result=>result.pending.some(lock=>lock.name==="x_checkout"))'),'second tab waits for checkout lock');
+      state.holdOrders=false;for(const resume of state.waitingOrders.splice(0))resume();
+      await until(async()=>await first.app('step===4')&&await other.app('step===4'),'both tabs confirmed');
+      assert.equal(state.orderCalls.length,1);assert.equal(state.orders.size,1);
+      assert.equal(await first.app('orderNo'),await other.app('orderNo'));
+      assert.deepEqual(await first.app('readCart()'),[]);
+    });
+    assert.deepEqual(runtimeErrors,[],'No uncaught browser exceptions');
+    console.log('5 browser concurrency scenarios passed; external requests blocked; no production services used.');
+    console.log('Fixture HTML SHA-256: '+createHash('sha256').update(applicationHTML).digest('hex'));
+  }finally{
+    if(state){state.holdOrders=false;for(const resume of state.waitingOrders.splice(0))resume();}
+    if(browser){await browser.send('Browser.close').catch(()=>{});browser.socket.close();}
+    if(child&&!childExited){child.kill('SIGTERM');await Promise.race([new Promise(resolve=>child.once('exit',resolve)),delay(3000)]);if(!childExited){child.kill('SIGKILL');await new Promise(resolve=>child.once('exit',resolve));}}
+    server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
+    rmSync(temporary,{recursive:true,force:true});
+    console.log('Own temporary Chrome profile, localhost server, and browser process cleaned up.');
+  }
+}
+
+if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1;});

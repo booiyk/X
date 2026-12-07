@@ -15,8 +15,8 @@ const deferred = () => {
   return {promise,resolve};
 };
 function lockManager(){
-  let tail=Promise.resolve();
-  return {request(_name,fn){const result=tail.then(fn);tail=result.catch(()=>{});return result;}};
+  const tails=new Map();
+  return {request(name,fn){const result=(tails.get(name)||Promise.resolve()).then(fn);tails.set(name,result.catch(()=>{}));return result;}};
 }
 
 // DOM dan Supabase lokal: pengujian tidak mengakses jaringan atau data pembeli.
@@ -83,7 +83,7 @@ function boot({sdk=true,configured=true,missingConfig=false,clientError=false,st
     localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
     FormData:class extends Map {constructor(form){super(form.entries);}},
     setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},addEventListener(){},scrollTo(){},
-    navigator:{locks},crypto:webcrypto,URL,console:{error(){}},X_CONFIG:configured?{SUPABASE_URL:'https://example.invalid',SUPABASE_ANON_KEY:'test-placeholder'}:{}
+    navigator:{locks},crypto:webcrypto,TextEncoder,URL,console:{error(){}},X_CONFIG:configured?{SUPABASE_URL:'https://example.invalid',SUPABASE_ANON_KEY:'test-placeholder'}:{}
   };
   context.window=context;
   if(missingConfig)delete context.X_CONFIG;
@@ -106,11 +106,11 @@ for(const options of [{sdk:false},{clientError:true}]) {
   });
 }
 
-test('refresh on checkout removes products no longer available',()=>{
+test('refresh on checkout removes products no longer available',async()=>{
   const app=boot();
   app.evaluate(`LOADED=true;ITEMS=[${JSON.stringify(product)}];cart=[{id:'live',z:'M',q:1},{id:'deleted',z:'M',q:1}];`);
   app.elements.get('#checkout').hidden=false;
-  app.evaluate('refresh()');
+  await app.evaluate('refresh()');
   assert.equal(app.evaluate('cart.length'),1);
   assert.equal(JSON.parse(app.storage.get('x_cart')).length,1);
 });
@@ -628,7 +628,7 @@ for(const firstResult of ['lost','success'])test(`two open checkout tabs share o
   };
   const a=boot({locks,sharedStorage,request}),b=boot({locks,sharedStorage,request});
   const fa=checkoutAtPayment(a),fb=checkoutAtPayment(b);
-  a.evaluate('saveCart()');
+  sharedStorage.set('x_cart',JSON.stringify([{id:'live',z:'M',q:1}]));
   const first=a.elements.get('#checkout').emit('submit',fa);await waitFor(()=>requests.length===1);
   const second=b.elements.get('#checkout').emit('submit',fb);
   gate.resolve(firstResult==='lost'?{error:{message:'response lost'}}:{data:{no:requests[0].value.no},error:null});
@@ -674,4 +674,184 @@ test('media cleanup never continues under a different identity after awaiting re
   const pending=app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`);await waitFor(()=>reading);
   app.evaluate("setSession({user:{id:'customer-B'}})");gate.resolve({data:[],count:0,error:null});
   assert.equal(await pending,false);assert.equal(app.calls.some(q=>q.action==='removeMedia'),false);
+});
+
+const nextProduct={...product,id:'next',n:'Produk berikutnya'};
+async function addProduct(app,item){
+  app.evaluate(`LOADED=true;ITEMS=${JSON.stringify([product,nextProduct])};pI=${JSON.stringify(item)};selZ='M'`);
+  const button=new app.Element('add');button.closest=selector=>selector==='#add'?button:null;
+  await app.elements.get('#pdp').onclick({target:button});
+}
+function savedItems(storage){const value=JSON.parse(storage.get('x_cart'));return Array.isArray(value)?value:value.items}
+
+test('an old receipt in an already open tab cannot confirm a new purchase',async()=>{
+  const sharedStorage=new Map(),locks=lockManager(),orders=[];
+  const request=q=>{if(q.rpc==='place_order')orders.push(q);return {data:q.table==='products'?[product,nextProduct]:null,error:null}};
+  const a=boot({locks,sharedStorage,request}),b=boot({locks,sharedStorage,request});
+  await a.elements.get('#checkout').emit('submit',checkoutAtPayment(a));
+  const form=checkoutAtPayment(b);
+  await addProduct(b,nextProduct);
+  await b.elements.get('#checkout').emit('submit',form);
+  assert.equal(orders.length,2);assert.deepEqual(Array.from(orders[1].value.items,i=>i.id),['next']);
+  assert.notEqual(orders[0].requestId,orders[1].requestId);assert.equal(b.evaluate('step'),4);
+  assert.deepEqual(savedItems(sharedStorage),[]);
+});
+
+for(const item of [product,nextProduct])test(`checkout preserves another tab's addition (${item.id})`,async()=>{
+  const sharedStorage=new Map(),locks=lockManager(),gate=deferred();let sending=false;
+  const request=q=>{if(q.rpc==='place_order'){sending=true;return gate.promise}return {data:q.table==='products'?[product,nextProduct]:null,error:null}};
+  const a=boot({locks,sharedStorage,request}),b=boot({locks,sharedStorage,request}),form=checkoutAtPayment(a);
+  sharedStorage.set('x_cart',JSON.stringify([{id:'live',z:'M',q:1}]));
+  const pending=a.elements.get('#checkout').emit('submit',form);await waitFor(()=>sending);
+  await addProduct(b,item);
+  gate.resolve({error:null});await pending;
+  assert.deepEqual(savedItems(sharedStorage),[{id:item.id,z:'M',q:1}]);
+  assert.equal(a.evaluate('cart[0].id'),item.id);
+  b.evaluate('drawCart(false)');await b.evaluate('refresh()');
+  assert.deepEqual(savedItems(sharedStorage),[{id:item.id,z:'M',q:1}]);
+});
+
+test('simultaneous additions from stale tabs preserve both quantity increments',async()=>{
+  const sharedStorage=new Map([['x_cart',JSON.stringify([{id:'live',z:'M',q:1}])]]),locks=lockManager();
+  const a=boot({locks,sharedStorage}),b=boot({locks,sharedStorage});
+  await Promise.all([addProduct(a,product),addProduct(b,product)]);
+  assert.equal(savedItems(sharedStorage)[0].q,3);
+});
+
+test('quantity buttons apply their delta to the current shared cart',async()=>{
+  const sharedStorage=new Map([['x_cart',JSON.stringify([{id:'live',z:'M',q:1}])]]),locks=lockManager();
+  const a=boot({locks,sharedStorage}),b=boot({locks,sharedStorage});
+  a.evaluate(`LOADED=true;ITEMS=${JSON.stringify([product,nextProduct])}`);
+  await addProduct(b,product);
+  const button=new a.Element();button.dataset={k:'0',d:'1'};
+  await a.elements.get('#ditems').onclick({target:button});
+  assert.equal(savedItems(sharedStorage)[0].q,3);
+});
+
+test('pruning an unavailable local product preserves a different tab addition',async()=>{
+  const app=boot({stored:{x_cart:JSON.stringify([{id:'deleted',z:'M',q:1},{id:'next',z:'M',q:1}])}});
+  app.evaluate(`LOADED=true;ITEMS=${JSON.stringify([product])};cart=[{id:'deleted',z:'M',q:1}]`);
+  await app.evaluate('refresh()');
+  assert.deepEqual(savedItems(app.storage),[{id:'next',z:'M',q:1}]);
+});
+
+test('cart storage failure after order success keeps its identity for retry',async()=>{
+  const app=boot(),form=checkoutAtPayment(app),save=app.context.localStorage.setItem;
+  app.context.localStorage.setItem=(key,value)=>{if(key==='x_cart')throw new Error('cart quota');save(key,value)};
+  await app.elements.get('#checkout').emit('submit',form);
+  assert.equal(app.evaluate('step'),3);const pending=JSON.parse(app.storage.get('x_order_pending'));
+  app.context.localStorage.setItem=save;
+  await app.elements.get('#checkout').emit('submit',form);
+  const orders=app.calls.filter(q=>q.rpc==='place_order');
+  assert.equal(orders.length,2);assert.ok(orders.every(q=>q.requestId===pending.requestId));
+  assert.equal(app.evaluate('step'),4);assert.deepEqual(savedItems(app.storage),[]);
+});
+
+test('retry after a pending-key removal failure never subtracts the order twice',async()=>{
+  const app=boot(),form=checkoutAtPayment(app),remove=app.context.localStorage.removeItem;
+  app.context.localStorage.removeItem=key=>{if(key!=='x_order_pending')remove(key)};
+  await app.elements.get('#checkout').emit('submit',form);
+  await addProduct(app,product);
+  const reloaded=boot({sharedStorage:app.storage});
+  reloaded.evaluate(`LOADED=true;ITEMS=${JSON.stringify([product,nextProduct])}`);
+  const retry=new reloaded.Element('f3');retry.entries=[];
+  await reloaded.elements.get('#checkout').emit('submit',retry);
+  assert.deepEqual(savedItems(app.storage),[{id:'live',z:'M',q:1}]);
+  assert.equal(reloaded.evaluate('step'),4);
+});
+
+for(const acrossTabs of [false,true])test(`parallel appearance uploads preserve both slots (two tabs: ${acrossTabs})`,async()=>{
+  let config={},writes=0;const locks=lockManager(),gate=deferred();
+  const request=q=>{
+    if(q.table==='site'&&q.action==='upsert'){config=structuredClone(q.value.data);return ++writes===1?gate.promise:{error:null}}
+    return {data:q.table==='site'?{data:structuredClone(config)}:q.table==='products'?[product]:[],error:null};
+  };
+  const a=boot({locks,request}),b=acrossTabs?boot({locks,request}):a;
+  a.evaluate("CAN=true;AT='tampilan'");b.evaluate("CAN=true;AT='tampilan'");
+  const input=(app,key)=>Object.assign(new app.Element(),{dataset:{cfg:key},files:[{name:key+'.webp',type:'image/webp',size:1}]});
+  const first=a.elements.get('#admin').emit('change',input(a,'heroM'));await waitFor(()=>writes===1);
+  const second=b.elements.get('#admin').emit('change',input(b,'heroW'));
+  gate.resolve({error:null});await Promise.all([first,second]);
+  assert.deepEqual(Object.keys(config).sort(),['heroM','heroW']);
+  assert.deepEqual(Object.keys(JSON.parse(b.evaluate('JSON.stringify(CFG)'))).sort(),['heroM','heroW']);
+});
+
+test('resetting one appearance slot preserves a newer slot from another tab',async()=>{
+  let config={heroM:media,heroW:media.replace('photo','new')};
+  const app=boot({request:q=>{
+    if(q.table==='site'&&q.action==='upsert'){config=structuredClone(q.value.data);return {error:null}}
+    return {data:q.table==='site'?(q.exact?[{data:config}]:{data:structuredClone(config)}):[],error:null};
+  }});
+  app.evaluate(`CAN=true;CFG={heroM:${JSON.stringify(media)}}`);
+  const button=new app.Element();button.dataset={a:'rcfg',k:'heroM'};
+  await app.elements.get('#admin').emit('click',button);
+  assert.deepEqual(config,{heroW:media.replace('photo','new')});
+});
+
+for(const stage of ['select','upsert'])test(`a failed appearance ${stage} releases its lock for the next save`,async()=>{
+  let config={},failed=false;
+  const app=boot({request:q=>{
+    if(q.table==='site'&&q.action===stage&&!failed){failed=true;return {data:null,error:new Error('offline')}}
+    if(q.table==='site'&&q.action==='upsert'){config=structuredClone(q.value.data);return {error:null}}
+    return {data:q.table==='site'?{data:structuredClone(config)}:[],error:null};
+  }});
+  app.evaluate('CAN=true');
+  await assert.rejects(app.evaluate(`setCfg('heroM',${JSON.stringify(media)})`),/offline/);
+  await app.evaluate(`setCfg('heroW',${JSON.stringify(media)})`);
+  assert.deepEqual(config,{heroW:media});
+});
+
+test('appearance saves without browser locks fail before reading or writing',async()=>{
+  const app=boot({locks:null});
+  await assert.rejects(app.evaluate(`setCfg('heroM',${JSON.stringify(media)})`),/browser terbaru/);
+  assert.equal(app.calls.length,0);
+});
+
+test('a queued appearance operation cannot run after switching identities',async()=>{
+  const locks=lockManager(),gate=deferred();let held=false;
+  const holder=locks.request('x_site_config',async()=>{held=true;await gate.promise});await waitFor(()=>held);
+  const app=boot({locks});app.evaluate("CAN=true;sessionUid='admin-A';adminOwner='admin-A'");
+  const pending=app.evaluate(`setCfg('heroM',${JSON.stringify(media)})`);
+  app.evaluate("setSession({user:{id:'admin-B'}})");
+  gate.resolve();await holder;assert.equal(await pending,null);
+  assert.equal(app.calls.some(q=>q.action==='upsert'),false);
+});
+
+for(const different of ['address','shipping','price'])test(`a receipt cannot confirm a concurrent checkout with different ${different}`,async()=>{
+  const locks=lockManager(),sharedStorage=new Map(),gate=deferred(),requests=[];
+  const request=q=>{
+    if(q.rpc==='place_order'){requests.push(q);return gate.promise}
+    return {data:q.table==='products'?[product]:[],error:null};
+  };
+  const a=boot({locks,sharedStorage,request}),b=boot({locks,sharedStorage,request});
+  const fa=checkoutAtPayment(a),fb=checkoutAtPayment(b);
+  sharedStorage.set('x_cart',JSON.stringify([{id:'live',z:'M',q:1}]));
+  if(different==='address')b.evaluate("info.address='Different fixture address'");
+  if(different==='shipping')b.evaluate('ship=60000');
+  if(different==='price')b.evaluate('ITEMS[0].p=120000');
+  const first=a.elements.get('#checkout').emit('submit',fa);await waitFor(()=>requests.length===1);
+  const second=b.elements.get('#checkout').emit('submit',fb);
+  gate.resolve({error:null});await Promise.all([first,second]);
+  assert.equal(requests.length,1);assert.notEqual(b.evaluate('step'),4);
+  assert.doesNotMatch(b.elements.get('#checkout').innerHTML,/Pesanan diterima/);
+  const receipt=JSON.parse(sharedStorage.get('x_order_result'));
+  assert.match(receipt.fingerprint,/^[0-9a-f]{64}$/);
+  assert.equal(Object.hasOwn(receipt,'info'),false);
+});
+
+test('a different pending order is shown for review before a retry is sent',async()=>{
+  const locks=lockManager(),sharedStorage=new Map(),gate=deferred(),requests=[];
+  const request=q=>{
+    if(q.rpc==='place_order'){requests.push(q);return gate.promise}
+    return {data:q.table==='products'?[product,nextProduct]:[],error:null};
+  };
+  const a=boot({locks,sharedStorage,request}),b=boot({locks,sharedStorage,request});
+  const first=a.elements.get('#checkout').emit('submit',checkoutAtPayment(a));await waitFor(()=>requests.length===1);
+  const form=checkoutAtPayment(b);await addProduct(b,nextProduct);
+  const second=b.elements.get('#checkout').emit('submit',form);
+  gate.resolve({error:{message:'lost response'}});await Promise.all([first,second]);
+  assert.equal(requests.length,1);assert.notEqual(b.evaluate('step'),4);
+  assert.match(b.elements.get('#checkout').innerHTML,/pesanan tertunda dari tab lain/);
+  assert.equal(b.evaluate('pendingOrder.requestId'),requests[0].requestId);
+  assert.equal(savedItems(sharedStorage).some(c=>c.id==='next'),true);
 });

@@ -11,6 +11,7 @@ Pesanan checkout disimpan di Supabase; pembayaran dikonfirmasi manual dan belum 
 - `config.js` — tempat mengisi data Supabase
 - `supabase.sql` — pembuat tabel dan aturan keamanan
 - `tests/storefront.test.cjs` — pengujian regresi lokal, tanpa dependency tambahan
+- `tests/browser-concurrency.cjs` — pengujian antartab dengan Chrome dan backend fixture localhost
 - `tests/orders-guard.cjs` — pengujian trigger pesanan pada PostgreSQL test
 - `tests/supabase-integration.cjs` — pengujian schema, RPC, dan RLS dengan fixture PostgreSQL
 - `tests/orders-concurrency.cjs` — pengujian dua koneksi PostgreSQL pada batas pesanan
@@ -24,6 +25,16 @@ node --test tests/storefront.test.cjs
 ```
 
 Pengujian menggunakan DOM dan Supabase tiruan di memori, tanpa akses jaringan atau perubahan database asli. Skenarionya mencakup kegagalan pustaka/koneksi, keranjang saat checkout, respons data yang datang tidak berurutan, transisi halaman, penghapusan media yang ditolak database, penyimpanan isian checkout, pergantian negara, serta pesanan berhasil dan gagal. Pemeriksaan sintaks JavaScript halaman juga termasuk di dalamnya. Tidak ada tahap build atau linter yang dikonfigurasi karena situs ini statis.
+
+Untuk pengujian Chrome nyata, gunakan Node.js 24 dan Chrome yang sudah terpasang:
+
+```sh
+node tests/browser-concurrency.cjs "/path/to/google-chrome"
+```
+
+Argumen path boleh dihilangkan pada macOS dengan Chrome di lokasi standar. Runner memakai profil sementara, Web Locks browser asli, form checkout dan input file asli, serta backend fixture di `127.0.0.1`; permintaan ke layanan eksternal diblokir. Profil dan proses yang dibuat runner dibersihkan setelah selesai. Runner tidak memasang software atau memakai konfigurasi/kredensial Supabase.
+
+Perbaikan antartab terbaru mencakup konfirmasi checkout yang terikat pada rincian pesanan, perubahan jumlah keranjang dari penyimpanan terbaru, serta penyimpanan setiap slot Tampilan berdasarkan konfigurasi terbaru. Pengurangan keranjang menyimpan penanda UUID bersama isinya supaya retry setelah kegagalan penyimpanan tidak mengurangi barang dua kali. Format keranjang lama tetap dapat dibaca. Koordinasi ini memakai Web Locks pada HTTPS/localhost, dalam browser/profil dan origin yang sama; penyimpanan Tampilan serentak dari perangkat berbeda belum dijamin. Perbaikan frontend ini tidak menambah perubahan SQL.
 
 Jika PostgreSQL dan `psql` sudah tersedia, gunakan database test terpisah yang namanya berakhiran `_test`:
 
@@ -49,7 +60,7 @@ node tests/orders-concurrency.cjs x_concurrency_test
 
 Runner ini memasang fixture/schema dan menyimpan data uji agar dua koneksi dapat saling melihat transaksi; data fixture tetap berada di database test setelah selesai. Jangan gunakan database development berisi data pengguna atau database production. Runner menolak database yang sudah memiliki tabel public/schema auth/storage.
 
-Hasil terbaru: **62 tes JavaScript**, **45 pemeriksaan trigger**, **21 pemeriksaan integrasi SQL**, dan **5 pemeriksaan konkurensi** lulus di PostgreSQL 17.12. Tes dua koneksi memeriksa UUID sama, UUID berbeda pada batas 20, dan insert langsung. Pengujian JavaScript mencakup pergantian UID, respons admin terlambat, penguncian status setelah render ulang, dua tab berbagi storage, serta kegagalan penyimpanan konfirmasi; semuanya memakai backend tiruan.
+Hasil putaran terbaru: **81 tes JavaScript dan 5 skenario konkurensi Chrome lulus**. Pada putaran SQL sebelumnya, **45 pemeriksaan trigger**, **21 pemeriksaan integrasi SQL**, dan **5 pemeriksaan konkurensi** lulus di PostgreSQL 17.12; SQL tidak berubah dan tidak diuji ulang dalam perbaikan frontend ini. Tes dua koneksi memeriksa UUID sama, UUID berbeda pada batas 20, dan insert langsung. Pengujian JavaScript mencakup pergantian UID, respons admin terlambat, penguncian status setelah render ulang, dua tab berbagi storage, kegagalan penyimpanan konfirmasi/keranjang, checkout baru setelah pesanan lama, dan penyimpanan Tampilan bersamaan; semuanya memakai backend tiruan.
 
 Chrome nyata pada localhost dengan backend fixture juga lulus untuk form checkout, dua tab saat respons hilang/sukses, draft sesuai UID, status tetap terkunci setelah render, serta overflow rute utama pada viewport 390 × 844. Tidak ada exception browser yang tidak tertangani. Pengujian tersebut tidak menjalankan login atau operasi tulis Supabase production.
 

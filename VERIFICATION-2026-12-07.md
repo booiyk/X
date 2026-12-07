@@ -1,5 +1,21 @@
 # Verifikasi ulang X — 7 Desember 2026
 
+## Perbaikan tiga temuan tambahan
+
+Pemeriksaan setelah commit `9f5d5fb` membuktikan tiga bug tambahan. Perbaikan berikut telah diuji pada source terbaru:
+
+| Temuan | Perbaikan dan bukti |
+| --- | --- |
+| Konfirmasi pesanan lama dianggap keberhasilan checkout baru pada tab yang sudah terbuka | Receipt dibandingkan dengan keadaan saat submit dan fingerprint SHA-256 rincian item, harga, pengiriman, serta informasi checkout. Receipt menyimpan UUID, nomor, dan fingerprint; tidak menambah salinan alamat/kontak. Checkout baru mengirim request baru, sedangkan checkout sama yang sedang antre tetap memakai satu pesanan. Perbedaan rincian pada pesanan tertunda ditampilkan untuk ditinjau sebelum retry. |
+| Tambahan barang/jumlah dari tab lain hilang ketika checkout pertama selesai | Semua mutasi memakai kunci `x_cart` dan membaca penyimpanan terbaru; render tidak menulis state lama. Pengurangan barang beserta penanda UUID disimpan dalam satu nilai, sehingga retry setelah kegagalan tulis/penghapusan pending tidak mengurangi dua kali. Array keranjang versi lama tetap dapat dibaca. |
+| Dua unggahan Tampilan menimpa slot masing-masing | Penyimpanan memakai kunci `x_site_config`, membaca konfigurasi terbaru di dalam kunci, lalu mengubah satu key. Reset juga mempertahankan slot lain dan memakai referensi media terbaru. Kegagalan baca/tulis tidak mengunci operasi berikutnya; pergantian identitas membatalkan operasi yang mengantre. |
+
+**Hasil terbaru: 81/81 tes JavaScript dan 5/5 skenario Chrome nyata lulus.** Lima reproduksi utama dijalankan terhadap source `9f5d5fb` melalui salinan sementara dan semuanya gagal sebagaimana diharapkan; pada source perbaikan seluruh tes lulus. Skenario Chrome menggunakan dua tab yang sudah terbuka, respons checkout tertahan, penambahan barang/jumlah, dua unggahan file bersamaan, satu unggahan ditolak, serta deduplikasi checkout. Tidak ditemukan exception browser yang tidak tertangani. Runner tersimpan di `tests/browser-concurrency.cjs` dan memakai fixture localhost tanpa mengakses kredensial atau layanan production. SHA-256 HTML fixture pada verifikasi: `49fed435e075d948a6d106fdb0ee173125b2c71944a238da036989edef00c0e7`.
+
+Pemeriksaan sintaks kedua runner dan `git diff --check` lulus. Project tidak memiliki build/linter. SQL tidak diubah dalam perbaikan ini; pengujian PostgreSQL yang dicatat di bagian berikut merupakan hasil putaran sebelumnya dan tidak dijalankan ulang. Semua proses/profil browser dan fixture sementara yang dibuat untuk pengujian telah dihentikan/dibersihkan.
+
+**Batas:** Web Locks mengoordinasikan tab pada origin dan profil browser yang sama. Penyimpanan Tampilan serentak dari profil/perangkat berbeda belum memiliki merge atomik di server. Login admin, unggahan, serta checkout pada Supabase production tidak diuji atau diubah dalam putaran ini. Catatan kebutuhan penerapan SQL pada putaran sebelumnya tetap berlaku.
+
 **Hasil verifikasi awal:** pengujian yang sudah ada lulus, tetapi pemeriksaan skenario tambahan membuktikan empat masalah berikut. Bagian reproduksi di bawah mencatat versi sebelum perbaikan.
 
 ## Status setelah perbaikan lanjutan
@@ -13,7 +29,7 @@ Keempat temuan telah diperbaiki pada source dan SQL lokal:
 | 3 | Web Locks menyerialkan checkout antartab; permintaan tertunda dan tanda konfirmasi dibaca di dalam kunci. Dua tab Chrome dengan respons pertama hilang memakai UUID sama dan menyimpan satu pesanan fixture; jika respons pertama sukses, kedua tab menampilkan konfirmasi dengan hanya satu request. |
 | 4 | Trigger memperoleh kunci transaksi bersama sebelum menghitung batas. PostgreSQL nyata mengonfirmasi request ke-21 ditolak setelah menunggu transaksi ke-20, melalui RPC maupun insert langsung; retry UUID sama tetap berhasil pada batas penuh. |
 
-Verifikasi terbaru: **62/62 tes JavaScript**, **45/45 pemeriksaan trigger**, **21/21 pemeriksaan integrasi SQL**, dan **5/5 pemeriksaan konkurensi PostgreSQL 17.12** lulus. **Lima kelompok pemeriksaan Chrome** lulus, termasuk form checkout native, dua tab, sesi admin, kunci status, serta overflow mobile 390 × 844; tidak ada exception browser yang tidak tertangani. HTML/JSON, sintaks runner, dan pemeriksaan diff juga lulus; project tidak menyediakan build/linter.
+Verifikasi pada perbaikan empat temuan sebelumnya: **62/62 tes JavaScript**, **45/45 pemeriksaan trigger**, **21/21 pemeriksaan integrasi SQL**, dan **5/5 pemeriksaan konkurensi PostgreSQL 17.12** lulus. **Lima kelompok pemeriksaan Chrome** lulus, termasuk form checkout native, dua tab, sesi admin, kunci status, serta overflow mobile 390 × 844; tidak ada exception browser yang tidak tertangani. HTML/JSON, sintaks runner, dan pemeriksaan diff juga lulus; project tidak menyediakan build/linter.
 
 Perubahan SQL lanjutan ini **belum diterapkan ke Supabase live**, walaupun pengguna telah mengonfirmasi pemasangan versi sebelumnya. Terapkan kembali `supabase.sql` terbaru untuk mengaktifkan penguncian batas pesanan. Browser memerlukan Web Locks pada HTTPS/localhost; tanpa dukungan tersebut, aplikasi menghentikan pengiriman dengan pesan agar browser diperbarui. Seluruh pengujian tulis memakai fixture lokal, bukan akun atau data pembeli production.
 
