@@ -16,13 +16,25 @@ Pesanan checkout disimpan di Supabase; pembayaran dikonfirmasi manual dan belum 
 - `tests/supabase-integration.cjs` — pengujian schema, RPC, dan RLS dengan fixture PostgreSQL
 - `tests/orders-concurrency.cjs` — pengujian dua koneksi PostgreSQL pada batas pesanan
 - `tests/site-concurrency.cjs` — pengujian perubahan Tampilan melalui dua koneksi PostgreSQL
+- `tests/media-cleanup.cjs` — pengujian klaim media, RLS Storage, dan transaksi bersamaan
+- `tests/live-readiness.cjs` — pemeriksaan situs live melalui pembacaan publik saja
 - `migrations/20261207_atomic_site_config.sql` — pembaruan Tampilan untuk database yang sudah terpasang
+- `migrations/20261207_order_rate_lock.sql` — penguncian batas pesanan tanpa mengganti pengaturan admin
+- `migrations/20261207_safe_media_cleanup.sql` — penjagaan referensi dan penghapusan media
+- `migrations/20261207_verify_readiness.sql` — 49 pemeriksaan metadata tanpa membaca data pengguna
 
-## Memperbarui Tampilan pada instalasi yang sudah ada
+## Memperbarui instalasi yang sudah ada
 
-Jalankan [migrasi Tampilan](migrations/20261207_atomic_site_config.sql) di SQL Editor Supabase setelah memverifikasinya pada database test/development. File ini menambahkan RPC `admin_set_site` dan membatasi perubahan Tampilan agar melalui RPC tersebut; data konfigurasi dan fungsi/email admin tidak diubah. Pemasangan baru tetap memakai `supabase.sql`.
+Untuk database yang sudah memakai schema X, jalankan file berikut secara berurutan di **SQL Editor project Supabase yang sudah digunakan**. Tidak perlu membuat project Supabase baru; pengujian SQL pada laporan terbaru memakai PostgreSQL lokal terpisah.
 
-Setelah migrasi berhasil, muat ulang dashboard agar memakai frontend terbaru. Tab versi lama ditolak jika mencoba menulis seluruh konfigurasi. Jika RPC belum terpasang, penyimpanan menampilkan pesan untuk menerapkan migrasi; aplikasi tidak kembali ke cara simpan yang dapat menimpa slot lain. Commit/push tidak menjalankan migrasi pada Supabase live.
+1. [Migrasi batas pesanan](migrations/20261207_order_rate_lock.sql).
+2. [Migrasi Tampilan](migrations/20261207_atomic_site_config.sql).
+3. [Migrasi pembersihan media](migrations/20261207_safe_media_cleanup.sql).
+4. [Pemeriksaan kesiapan](migrations/20261207_verify_readiness.sql): hasilnya harus **49 baris dengan `ready = true`**. Hasil `false` juga dapat menunjukkan definisi kustom; tinjau penyebabnya sebelum mengganti fungsi.
+
+Ketiga migrasi dapat dijalankan ulang dan mempertahankan data serta fungsi/email admin yang sudah terpasang. Migrasi pesanan mempertahankan trigger dan hak akses fungsi lama. Migrasi Tampilan menambahkan RPC `admin_set_site` serta menolak penulisan langsung seluruh konfigurasi dari client lama. Migrasi media membatasi penghapusan Storage pada file yang sudah diklaim server dan mencegah editor lama memakai kembali nama tersebut. Pemasangan baru tetap memakai `supabase.sql`; jangan menjalankan ulang schema penuh dengan email admin bawaan pada instalasi yang sudah disesuaikan.
+
+Setelah migrasi berhasil, muat ulang seluruh tab dashboard. RPC yang belum terpasang menghasilkan pesan pembaruan SQL; file media tetap disimpan apabila klaim/penghapusannya belum terkonfirmasi. Commit/push tidak menjalankan migrasi pada Supabase live. Pemeriksaan kesiapan hanya memeriksa metadata, sehingga login admin, unggahan, dan checkout live tetap perlu diverifikasi melalui akses yang sesuai.
 
 ## Pengujian lokal
 
@@ -44,7 +56,7 @@ Argumen path boleh dihilangkan pada macOS dengan Chrome di lokasi standar. Runne
 
 Perbaikan antartab mencakup konfirmasi checkout yang terikat pada rincian pesanan dan perubahan jumlah keranjang dari penyimpanan terbaru. Perubahan keranjang di tab lain memperbarui badge, drawer, dan ringkasan checkout tanpa memuat ulang halaman; isian checkout dipertahankan. Pengurangan keranjang menyimpan penanda UUID bersama isinya supaya retry setelah kegagalan penyimpanan tidak mengurangi barang dua kali. Format keranjang lama tetap dapat dibaca. Keranjang/checkout memakai Web Locks pada HTTPS/localhost, dalam browser/profil dan origin yang sama. Penyimpanan Tampilan memakai transaksi RPC di database, sehingga perubahan slot berbeda dari profil/perangkat berbeda digabungkan tanpa bergantung pada Web Locks browser.
 
-File media lama dipertahankan saat produk/foto dihapus atau Tampilan direset. Pemeriksaan referensi di browser tidak dapat mengunci perubahan dari perangkat lain; menghapus file setelah pemeriksaan tersebut dapat merusak gambar yang baru dipakai kembali. Dashboard memberi pemberitahuan ketika file dipertahankan. Ini memakai ruang Storage tambahan, tetapi tidak memerlukan migrasi SQL baru. Muat ulang tab admin yang masih memakai frontend lama; pembersihan otomatis yang aman memerlukan perlindungan referensi di server.
+Setelah migrasi media terpasang, penghapusan produk/foto dan reset Tampilan meminta klaim server sebelum menghapus file. Server memeriksa seluruh referensi produk tersembunyi, foto arsip, dan konfigurasi bersarang dengan kunci transaksi yang sama dengan penulisan referensi. File bersama dan tiga media bawaan tetap dilindungi. Nama yang sudah diklaim tidak dapat digunakan kembali; jika editor lama menyimpan foto tersebut, unggah ulang agar mendapat nama UUID baru. Path folder/format yang tidak didukung dipertahankan dan URL yang meragukan ditolak. Jika RPC atau konfirmasi Storage gagal, dashboard memberi pemberitahuan dan tidak menganggap pembersihan berhasil. Tidak ada penyapuan otomatis seluruh file yatim yang terkumpul sebelum migrasi.
 
 Jika PostgreSQL dan `psql` sudah tersedia, gunakan database test terpisah yang namanya berakhiran `_test`:
 
@@ -67,9 +79,18 @@ Pengujian konkurensi juga memakai database test **kosong** tersendiri:
 ```sh
 node tests/orders-concurrency.cjs x_concurrency_test
 node tests/site-concurrency.cjs x_site_concurrency_test
+node tests/media-cleanup.cjs x_media_cleanup_test
 ```
 
-Gunakan database kosong tersendiri untuk masing-masing runner. Keduanya memasang fixture/schema dan menyimpan data uji agar dua koneksi dapat saling melihat transaksi; data fixture tetap berada di database test setelah selesai. Jangan gunakan database development berisi data pengguna atau database production. Runner menolak database yang sudah memiliki tabel public/schema auth/storage. Runner Tampilan memeriksa insert pertama, merge slot berbeda, reset, update slot sama, serta rollback transaksi yang sedang ditunggu.
+Gunakan database kosong tersendiri untuk masing-masing runner. Ketiganya memasang fixture/schema dan menyimpan data uji agar dua koneksi dapat saling melihat transaksi; data fixture tetap berada di database test setelah selesai. Jangan gunakan database development berisi data pengguna atau database production. Runner menolak database yang sudah memiliki tabel public/schema auth/storage. Runner Tampilan memeriksa insert pertama, merge slot berbeda, reset, update slot sama, serta rollback transaksi yang sedang ditunggu. Runner media memeriksa klaim/referensi, retry, alias URL, policy permisif tambahan, serta urutan commit/rollback antara penyimpanan referensi dan klaim/pembaruan Storage. Ini menguji metadata dan RLS lokal, bukan penghapusan byte melalui API Storage live.
+
+Pemeriksaan publik live juga memakai Node.js 24 dan Chrome yang sudah terpasang:
+
+```sh
+node tests/live-readiness.cjs
+```
+
+Runner hanya mengizinkan GET/HEAD, memeriksa status pembacaan publik dan keberadaan form login, serta membandingkan hash HTML dengan source lokal. Ia tidak login, membaca nilai kredensial, mengunggah media, atau membuat pesanan. Hash yang berbeda dapat berarti perubahan lokal belum dirilis; pemeriksaan ini tidak membuktikan migrasi database sudah terpasang.
 
 Hasil putaran terbaru dicatat di [laporan verifikasi](VERIFICATION-2026-12-07.md). Pengujian JavaScript mencakup pergantian UID, respons admin terlambat, penguncian status setelah render ulang, dua tab berbagi storage, kegagalan penyimpanan konfirmasi/keranjang, checkout baru setelah pesanan lama, serta penyimpanan Tampilan melalui RPC. Pengujian PostgreSQL memakai database test terpisah; pengujian browser memakai backend fixture localhost dan mencakup profil browser yang terisolasi untuk Tampilan.
 
@@ -95,7 +116,7 @@ Chrome nyata pada localhost dengan backend fixture juga lulus untuk form checkou
 - Checkout menyimpan UUID dan rincian pesanan sebelum mengirim. RPC `place_order` mengunci UUID, membandingkan hash payload, dan mengembalikan nomor yang sama saat dicoba ulang; data pembeli tetap tidak dapat dibaca publik. Jika browser tidak dapat menyimpan identitas permintaan, pengiriman dihentikan. Rincian pesanan dikunci sampai hasil pengiriman diketahui.
 - Server mewajibkan nomor, kontak/alamat, negara, metode pembayaran, serta kode pos yang valid. Nama/harga item diambil dari produk di database; jumlah `null` juga ditolak. Pesanan lama tidak diubah oleh validasi insert ini.
 - Batch media terikat pada editor asal, form dikunci selama simpan/unggah, draft dipertahankan di memori saat login berakhir, dan status pesanan memperbarui cache setelah sukses atau dipulihkan saat gagal.
-- Pemeriksaan media mencakup produk, arsip, tampilan, dan draft aktif. File yang masih dipakai maupun calon file tak terpakai tetap disimpan sampai penghapusan dapat dilindungi server; pembacaan gagal/terpotong juga tidak menghapus file. Hapus semua memakai RPC `admin_delete_all`, sehingga audit dan penghapusan data berhasil atau dibatalkan bersama.
+- Pemeriksaan media mencakup produk, arsip, tampilan, dan draft aktif. Pembersihan file tak terpakai membutuhkan klaim server dari migrasi media terbaru; pembacaan gagal/terpotong tidak menghapus file. Hapus semua memakai RPC `admin_delete_all`, sehingga audit dan penghapusan data berhasil atau dibatalkan bersama.
 - Pengguna nonadmin yang login dapat membaca produk publik. Produk asli tanpa deskripsi memakai teks netral, dan halaman produk membedakan proses memuat, koneksi gagal, serta 404.
 
 **Urutan penerapan:** pasang dan verifikasi `supabase.sql` terbaru sebelum merilis frontend ini. Checkout dan hapus semua kini membutuhkan kedua RPC di atas; versi database lama belum mendukungnya. Commit/push file tidak menerapkan SQL ke Supabase live. Lihat [laporan audit dan status perbaikan](AUDIT-2026-12-07.md).
@@ -142,7 +163,7 @@ Buka `alamat-situs/admin` (tidak ada tautannya di toko, hanya Anda yang tahu), l
 - Foto hero bawaan adalah mockup kaos dari Pngtree. Pastikan Anda punya izin memakainya, atau ganti lewat dashboard.
 
 ## Menerapkan perbaikan keamanan (wajib, sekali saja)
-Perbaikan bug 27–28 Nov dan 7 Desember 2026 mengubah `supabase.sql`. **Database live belum berubah** sampai langkah ini dilakukan — file di repo saja tidak cukup. Verifikasi dahulu di project Supabase development/test, lalu tinjau perubahan sebelum menerapkannya ke live:
+Perbaikan bug 27–28 Nov dan 7 Desember 2026 mengubah `supabase.sql`. File di repo saja tidak mengubah database. **Untuk instalasi X yang sudah diperbarui, gunakan migrasi khusus pada bagian awal README agar email admin kustom tetap terjaga.** Langkah schema penuh berikut ditujukan untuk pemasangan awal atau instalasi lama yang belum memiliki schema keamanan dasar; tinjau perubahan sebelum menjalankannya:
 1. Buka `supabase.sql`, ganti `halo@heritiersduvide.id` di fungsi `is_admin()` dengan **surel login admin Supabase Anda** (akun dari langkah 1.3).
 2. Buka **SQL Editor → New query**, tempel seluruh isi `supabase.sql`, klik **Run**.
 3. Uji: masuk dashboard admin, ubah satu produk dan simpan. Kalau gagal menyimpan, surel di langkah 1 salah — ulangi dengan surel yang benar.

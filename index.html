@@ -1244,12 +1244,28 @@ async function cleanupMedia(urls){
     const used=new Set([...p.data.flatMap(imgList),...a.data.flatMap(imgList),...c.data.flatMap(row=>Object.values(row.data||{})),...(ED?PH:[]),D0M,D0W,VIDEO_SRC].map(mediaPath).filter(Boolean));
     const unused=paths.filter(path=>!used.has(path));
     if(epoch!==authVersion)return false;
-    // shortcut: simpan media lama sampai pembersihan dapat mengunci referensi di server.
-    return unused.length===0;
+    let clean=true;
+    for(let offset=0;offset<unused.length;offset+=100){
+      const batch=unused.slice(offset,offset+100);
+      const {data,error}=await sb.rpc('admin_claim_media_cleanup',{p_paths:batch});
+      if(error)throw error;
+      if(epoch!==authVersion)return false;
+      if(!data||!Array.isArray(data.claimed)||!Array.isArray(data.retained)
+        ||[...data.claimed,...data.retained].some(path=>typeof path!=='string'||!batch.includes(path))
+        ||new Set([...data.claimed,...data.retained]).size!==data.claimed.length+data.retained.length)throw new Error('Konfirmasi pembersihan media tidak valid');
+      if(data.retained.length)clean=false;
+      if(data.claimed.length){
+        const removed=await sb.storage.from('media').remove(data.claimed);
+        if(removed.error)throw removed.error;
+        if(!Array.isArray(removed.data)||data.claimed.some(path=>!removed.data.some(file=>file.name===path)))clean=false;
+      }
+      if(epoch!==authVersion)return false;
+    }
+    return clean;
   }catch(e){console.error(e);return false}
 }
-const cleanupNote=clean=>clean?'':' File media lama tetap disimpan untuk mencegah gambar yang masih dipakai ikut terhapus.';
-const up=async f=>{if(f.type.startsWith('video/')&&f.size>50*1024*1024)throw new Error('Video maksimal 50 MB');f=await shrink(f,1600);const n=Date.now()+'-'+f.name.replace(/[^a-zA-Z0-9._-]/g,'_');const {error}=await sb.storage.from('media').upload(n,f,{contentType:f.type,cacheControl:'31536000'});if(error)throw error;return sb.storage.from('media').getPublicUrl(n).data.publicUrl};
+const cleanupNote=clean=>clean?'':' Sebagian file media tetap disimpan karena masih dipakai atau penghapusannya belum terkonfirmasi. Pastikan migrasi SQL media terbaru sudah diterapkan.';
+const up=async f=>{if(f.type.startsWith('video/')&&f.size>50*1024*1024)throw new Error('Video maksimal 50 MB');f=await shrink(f,1600);const n=crypto.randomUUID()+'-'+f.name.replace(/[^a-zA-Z0-9._-]/g,'_').slice(-160);const {error}=await sb.storage.from('media').upload(n,f,{contentType:f.type,cacheControl:'31536000'});if(error)throw error;return sb.storage.from('media').getPublicUrl(n).data.publicUrl};
 async function seed(kind){
   const epoch=authVersion;
   flash('Mengimpor…');
@@ -1294,7 +1310,11 @@ $('#admin').addEventListener('change',async e=>{
       try{for(const f of fl){const u=await up(f);photos.push(u);uploaded.push(u);if(epoch!==authVersion)break}}
       finally{editorBusy(edit,false);t.value='';if(ED===edit)renderPG();else if(epoch===authVersion)await cleanupMedia(uploaded)}
     }
-    else if(t.dataset.cfg&&t.files[0]){FL='Mengunggah…';renderAdmin();const u=await up(t.files[0]);if(epoch!==authVersion)return;const saved=await setCfg(t.dataset.cfg,u);if(saved&&epoch===authVersion)flash('Tersimpan')}
+    else if(t.dataset.cfg&&t.files[0]){
+      FL='Mengunggah…';renderAdmin();const u=await up(t.files[0]);if(epoch!==authVersion)return;
+      const saved=await setCfg(t.dataset.cfg,u);if(!saved||epoch!==authVersion)return;
+      const clean=await cleanupMedia([saved.previous]);if(epoch===authVersion)flash('Tersimpan'+cleanupNote(clean));
+    }
     else if(t.dataset.st){
       const id=t.dataset.st,order=ORDERS.find(o=>o.id===id);if(!order||statusUpdates.has(id))return;
       const old=order.status,operation={value:t.value};statusUpdates.set(id,operation);t.disabled=true;

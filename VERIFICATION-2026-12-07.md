@@ -1,6 +1,31 @@
 # Verifikasi ulang X — 7 Desember 2026
 
-## Perbaikan keranjang antartab dan perlindungan media
+## Penyelesaian pembersihan media dan kesiapan migrasi
+
+Pembersihan media sekarang meminta klaim dari `admin_claim_media_cleanup` sebelum memanggil Storage. Pemeriksaan referensi dan penulisan produk/arsip/Tampilan memakai kunci transaksi yang sama. Klaim permanen mencegah editor lama mengembalikan URL atau Storage memakai kembali nama yang sudah dijadwalkan untuk dihapus. Referensi produk tersembunyi, seluruh array foto arsip, konfigurasi bersarang, alias signed/render/percent/protocol-relative, serta tiga media bawaan ikut diperiksa. Frontend memakai nama unggahan UUID dan memerlukan konfirmasi setiap nama yang dihapus; kegagalan RPC/Storage menghasilkan pemberitahuan. Penghapusan produk dan penggantian hero/video tetap disimpan dahulu sebelum file sebelumnya dibersihkan.
+
+Ditambahkan [migrasi media](migrations/20261207_safe_media_cleanup.sql), [migrasi khusus batas pesanan](migrations/20261207_order_rate_lock.sql), dan [pemeriksaan kesiapan read-only](migrations/20261207_verify_readiness.sql). Migrasi khusus mempertahankan data serta fungsi/email admin kustom; tidak perlu menjalankan ulang schema penuh dengan email bawaan. Instruksi berurutan tersedia di awal README. Tidak dibuat project Supabase baru.
+
+| Pemeriksaan terbaru | Hasil aktual |
+| --- | --- |
+| JavaScript/DOM/backend fixture | **115/115 lulus**, termasuk klaim tidak lengkap/tidak valid, pergantian sesi, retry Storage, batch 100 path, urutan hapus produk sebelum file, serta penggantian hero/video dengan perlindungan file bersama. |
+| Chrome native + backend fixture localhost | **10/10 lulus**, termasuk pembersihan media, dropdown desktop/mobile, keranjang/checkout antartab, dan Tampilan lintas profil. Tidak ada exception browser yang tidak tertangani. |
+| Trigger pesanan PostgreSQL 17.12 | **45/45 lulus**. |
+| Integrasi schema/RLS/RPC/migrasi | **62/62 lulus**; mencakup 49 status metadata benar, guard pesanan lama terdeteksi, dan pemasangan ulang migrasi tanpa mengganti admin/data/hak fungsi. |
+| Konkurensi pesanan PostgreSQL | **5/5 lulus**. |
+| Konkurensi Tampilan PostgreSQL | **6/6 lulus**. |
+| Pembersihan media PostgreSQL | **47/47 lulus**, termasuk **8 interleaving dua koneksi** dengan penghalang kunci/PID nyata. Policy restrictive menolak penghapusan tanpa klaim, pemakaian ulang nama, dan bypass melalui policy permisif tambahan. |
+| Kesiapan/migrasi standalone | **5 pemeriksaan tambahan lulus**: query asli menghasilkan 49 status benar pada fixture lengkap dan 49 status salah pada database kosong tanpa error; kedua migrasi baru menolak schema yang belum tersedia tanpa meninggalkan tabel; ketiga file migrasi dipasang dua kali pada schema commit awal dan mempertahankan admin kustom, produk, Tampilan, serta metadata Storage, dengan 49 status benar. |
+| Situs live, pembacaan publik | Beranda **200**, GET produk/arsip/Tampilan masing-masing **200**, form login admin tersedia, **0 exception browser**, **0 request tulis**. Preflight dijawab lokal di browser. |
+| Statis | Sintaks runner dan `git diff --check` diperiksa; project tidak menyediakan build/linter. |
+
+SHA-256 HTML fixture Chrome: `754349182b0b2ade2e58ec4901aa86922b257f5c05abddd3d32fa6f1125ca855`. Saat pemeriksaan publik sebelum commit, HTML live cocok dengan commit awal `ee5660a3df3fb3cde95b356a47884d7bf60a5341` (SHA-256 `7c42ce5ca0a823578098edbf76b787e28dbd8a132afea10d59d2337c3d3900ec`), sehingga perubahan media lokal belum terbukti dirilis pada saat itu. Seluruh proses Chrome/server localhost/PostgreSQL yang dimulai untuk putaran ini sudah dihentikan dan direktori sementara sendiri dibersihkan.
+
+**Batas verifikasi:** pengujian tulis memakai fixture PostgreSQL dan backend localhost. Tidak ada migrasi, login admin, unggahan, checkout, atau penghapusan media yang dijalankan pada Supabase production; tidak tersedia koneksi administratif untuk membuktikan pemasangan migrasi live. Pengujian SQL memeriksa metadata/RLS Storage, bukan penghapusan byte melalui layanan Storage live. File yatim lama tidak disapu otomatis. URL ambigu dan path folder yang tidak didukung dipertahankan/ditolak secara konservatif; draft yang memakai nama yang sudah diklaim perlu mengunggah ulang. Protokol transaksi diuji pada isolasi READ COMMITTED yang digunakan PostgREST secara default.
+
+Bagian di bawah merupakan riwayat putaran sebelumnya; angka dan batasnya berlaku pada versi saat itu.
+
+## Riwayat: perbaikan keranjang antartab dan perlindungan media
 
 Keranjang kini membaca event `storage` untuk perubahan `x_cart` atau pengosongan penyimpanan. Badge, drawer yang sudah terbuka, dan ringkasan checkout diperbarui tanpa memuat ulang halaman; membuka drawer juga membaca ulang penyimpanan bila event terlewat. Isian, fokus, dan posisi kursor checkout dipertahankan. Sinkronisasi tidak menulis ulang nilai keranjang atau penanda pengurangan pesanan, mengabaikan key lain/sessionStorage, dan mempertahankan tampilan lama jika pembacaan gagal atau JSON rusak.
 

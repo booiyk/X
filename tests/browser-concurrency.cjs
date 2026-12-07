@@ -81,7 +81,7 @@ function fixtureHTML(){
   return original.replace(/<script\b[^>]*\bsrc=[^>]*>[\s\S]*?<\/script>/gi,'').replace(match[0],'<script>'+fixtureScript()+script+'</script>');
 }
 
-function newState(){return {orders:new Map(),orderCalls:[],config:{},configWrites:[],uploads:[],failUploadSuffix:null,waitingOrders:[],holdOrders:false,waitingConfig:[],holdFirstConfig:false,directConfigWrites:0};}
+function newState(){return {orders:new Map(),orderCalls:[],config:{},configWrites:[],uploads:[],failUploadSuffix:null,waitingOrders:[],holdOrders:false,waitingConfig:[],holdFirstConfig:false,directConfigWrites:0,cleanupResult:{claimed:[],retained:[]},cleanupCalls:[],removals:[]};}
 
 async function main(){
   assert.equal(typeof WebSocket,'function','Use Node.js with native WebSocket (Node 24 recommended)');
@@ -102,6 +102,10 @@ async function main(){
           if(prior&&JSON.stringify(prior)!==JSON.stringify(order))result={data:null,error:{code:'P0001',message:'request reused'}};
           else{state.orders.set(id,order);result.data={no:order.no};}
           if(state.holdOrders)await new Promise(resolve=>state.waitingOrders.push(resolve));
+        }else if(query.rpc==='admin_claim_media_cleanup'){
+          state.cleanupCalls.push(query.args.p_paths);result.data=state.cleanupResult;
+        }else if(query.remove){
+          state.removals.push(query.remove);result.data=query.remove.map(name=>({name}));
         }else if(query.rpc==='admin_set_site'){
           const {p_key:key,p_value:value}=query.args,previous=state.config[key]??null;
           if(value===null)delete state.config[key];else state.config[key]=value;
@@ -280,6 +284,17 @@ async function main(){
         assert.equal(state.orderCalls.length,0);
       }
     });
+    await scenario('media deletion requires a server claim and confirms the Storage response',async contextId=>{
+      const tab=await page(contextId),url=origin+'/storage/v1/object/public/media/browser-fixture.webp';
+      await appearance(tab);
+      state.cleanupResult={claimed:[],retained:['browser-fixture.webp']};
+      assert.equal(await tab.app('cleanupMedia(['+JSON.stringify(url)+'])'),false);
+      assert.equal(state.removals.length,0);
+      state.cleanupResult={claimed:['browser-fixture.webp'],retained:[]};
+      assert.equal(await tab.app('cleanupMedia(['+JSON.stringify(url)+'])'),true);
+      assert.deepEqual(state.cleanupCalls,[['browser-fixture.webp'],['browser-fixture.webp']]);
+      assert.deepEqual(state.removals,[['browser-fixture.webp']]);
+    });
     await scenario('old receipt does not confirm a new purchase without sending it',async contextId=>{
       const first=await page(contextId),other=await page(contextId);
       await preparePayment(first,[{id:'live',z:'M',q:1}]);await submit(first);
@@ -361,4 +376,5 @@ async function main(){
   }
 }
 
+module.exports={CDP,until};
 if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1;});

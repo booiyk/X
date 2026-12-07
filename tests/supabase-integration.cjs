@@ -1,6 +1,7 @@
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {spawnSync} = require('node:child_process');
+const {createHash} = require('node:crypto');
 const assert = require('node:assert/strict');
 const {customerInfo} = require('./orders-guard.cjs');
 
@@ -13,6 +14,29 @@ function buildSQL(){
   assert.equal(migrationRPC,schemaRPC,'RPC dan hak akses migrasi harus identik dengan skema');
   const migrationBody=migration.match(/(?:^|\n)begin;\n([\s\S]*)\ncommit;\s*$/i)?.[1];
   assert.ok(migrationBody,'Migrasi dibungkus BEGIN/COMMIT');
+  const orderMigration=readFileSync(join(__dirname,'..','migrations','20261207_order_rate_lock.sql'),'utf8');
+  const orderGuard=/create or replace function public\.orders_insert_guard\(\)[\s\S]*?\n\$\$;/i;
+  const schemaGuard=schema.match(orderGuard)?.[0],migrationGuard=orderMigration.match(orderGuard)?.[0];
+  assert.ok(schemaGuard&&migrationGuard,'Guard pesanan tersedia pada skema dan migrasi');
+  assert.equal(migrationGuard,schemaGuard,'Guard migrasi harus identik dengan skema');
+  const orderMigrationBody=orderMigration.match(/(?:^|\n)begin;\n([\s\S]*)\ncommit;\s*$/i)?.[1];
+  assert.ok(orderMigrationBody,'Migrasi pesanan dibungkus BEGIN/COMMIT');
+  const legacyGuard=schemaGuard.replace("  perform pg_advisory_xact_lock(hashtextextended('public.orders:minute-limit',0));\n",'');
+  assert.notEqual(legacyGuard,schemaGuard,'Fixture lama menghilangkan kunci batas pesanan');
+  const readiness=readFileSync(join(__dirname,'..','migrations','20261207_verify_readiness.sql'),'utf8');
+  assert.match(readiness,/\nbegin read only;\n/i,'Pemeriksaan kesiapan memakai transaksi read-only');
+  const readinessQuery=readiness.match(/with expected_functions\([\s\S]*?select check_name,ready from checks order by check_name;/)?.[0];
+  assert.ok(readinessQuery,'Query kesiapan tersedia tanpa wrapper transaksi');
+  const hashes=[...readiness.matchAll(/\('public\.([a-z_]+)\([^']*\)','([a-f0-9]{32})',/g)];
+  assert.equal(hashes.length,10,'Kesiapan memeriksa seluruh fungsi aplikasi dan media');
+  for(const [,name,hash] of hashes){
+    const body=schema.match(new RegExp('create or replace function public\\.'+name+'\\([\\s\\S]*?\\nas \\$\\$([\\s\\S]*?)\\$\\$;','i'))?.[1];
+    assert.ok(body,'Fungsi kesiapan tersedia pada skema: '+name);
+    assert.equal(hash,createHash('md5').update(body).digest('hex'),'Hash kesiapan mengikuti skema: '+name);
+  }
+  for(const role of ['anon','authenticated'])for(const signature of ['public.media_url_path(text)','public.media_reference_paths(text,jsonb)']){
+    assert.ok(readiness.includes(`('${role}','${signature}',false)`),'Kesiapan memeriksa penolakan helper media: '+role+' '+signature);
+  }
   const payload=JSON.stringify({no:'TEST-RPC',items:[{id:'public',n:'Nama palsu',p:1,z:'M',q:1}],ship:25000,total:125000,info:customerInfo});
   return `begin;
 do $$ begin
@@ -33,6 +57,7 @@ ${schema}
 ${schema}
 grant usage on schema public,auth,storage to anon,authenticated;
 grant select,insert,update,delete on all tables in schema public,storage to anon,authenticated;
+revoke all on public.media_cleanup_claims from anon,authenticated;
 insert into auth.users values
   ('00000000-0000-0000-0000-000000000001','halo@heritiersduvide.id'),
   ('00000000-0000-0000-0000-000000000002','customer@example.invalid');
@@ -59,6 +84,10 @@ $$;
 do $$ begin
   execute format('grant usage on schema %I to anon,authenticated',pg_my_temp_schema()::regnamespace::text);
 end $$;
+set local search_path = pg_catalog;
+create temporary table test_readiness as ${readinessQuery}
+set local search_path = public;
+select pg_temp.check_result((select count(*)=49 and bool_and(ready) from test_readiness),'49 pemeriksaan metadata menyatakan skema terbaru siap');
 set local role anon;
 select pg_temp.check_result((select count(*)=1 from public.products),'anon hanya membaca produk publik');
 select pg_temp.check_result((select public.place_order('10000000-0000-0000-0000-000000000001',payload) = jsonb_build_object('no','TEST-RPC') from test_payload),'RPC hanya mengembalikan nomor');
@@ -172,6 +201,29 @@ select pg_temp.check_result(public.admin_set_site('heroM','https://example.inval
   '{"heroM":"https://example.invalid/migrated.webp","heroW":"https://example.invalid/woman.webp"}'::jsonb,'RPC hasil migrasi menerima admin khusus dan mempertahankan slot lama');
 select pg_temp.expect_error($q$insert into public.site(id,data) values('config','{}') on conflict(id) do update set data=excluded.data$q$,'row-level security','migrasi ulang tetap menolak upsert client lama');
 reset role;
+-- Migrasi pesanan tidak boleh mengembalikan email admin, hak fungsi, atau trigger bawaan.
+revoke all on function public.orders_insert_guard() from public, anon, authenticated;
+grant execute on function public.orders_insert_guard() to authenticated;
+create temporary table order_migration_before as
+  select (select data from public.site where id='config') as site_data,
+    pg_get_functiondef('public.is_admin()'::regprocedure) as admin_definition,
+    p.oid as guard_oid,p.proowner as guard_owner,p.proacl as guard_acl,
+    (select pg_get_triggerdef(t.oid) from pg_trigger t where t.tgrelid='public.orders'::regclass and t.tgname='orders_insert_guard') as trigger_definition
+  from pg_proc p where p.oid='public.orders_insert_guard()'::regprocedure;
+${legacyGuard}
+select pg_temp.check_result(position('public.orders:minute-limit' in pg_get_functiondef('public.orders_insert_guard()'::regprocedure))=0,'fixture guard lama belum memiliki kunci batas pesanan');
+set local search_path = pg_catalog;
+create temporary table old_order_readiness as ${readinessQuery}
+set local search_path = public;
+select pg_temp.check_result((select not ready from old_order_readiness where check_name='function:public.orders_insert_guard()'),'pemeriksaan kesiapan mendeteksi guard pesanan lama');
+${orderMigrationBody}
+select pg_temp.check_result(position('public.orders:minute-limit' in pg_get_functiondef('public.orders_insert_guard()'::regprocedure))>0,'migrasi pesanan memasang kunci batas pesanan');
+select pg_temp.check_result((select b.guard_oid=p.oid and b.guard_owner=p.proowner and b.guard_acl is not distinct from p.proacl from order_migration_before b,pg_proc p where p.oid='public.orders_insert_guard()'::regprocedure),'migrasi pesanan mempertahankan identitas, pemilik, dan hak fungsi khusus');
+select pg_temp.check_result((select b.trigger_definition=pg_get_triggerdef(t.oid) from order_migration_before b,pg_trigger t where t.tgrelid='public.orders'::regclass and t.tgname='orders_insert_guard'),'migrasi pesanan mempertahankan trigger yang terpasang');
+select pg_temp.check_result((select site_data=(select data from public.site where id='config') and admin_definition=pg_get_functiondef('public.is_admin()'::regprocedure) from order_migration_before),'migrasi pesanan mempertahankan konfigurasi dan definisi admin khusus');
+${orderMigrationBody}
+select pg_temp.check_result((select b.guard_oid=p.oid and b.guard_owner=p.proowner and b.guard_acl is not distinct from p.proacl and b.site_data=(select data from public.site where id='config') and b.admin_definition=pg_get_functiondef('public.is_admin()'::regprocedure) from order_migration_before b,pg_proc p where p.oid='public.orders_insert_guard()'::regprocedure),'migrasi pesanan ulang mempertahankan hak, pemilik, konfigurasi, dan admin khusus');
+select pg_temp.check_result((select b.trigger_definition=pg_get_triggerdef(t.oid) from order_migration_before b,pg_trigger t where t.tgrelid='public.orders'::regclass and t.tgname='orders_insert_guard'),'migrasi pesanan ulang mempertahankan trigger yang terpasang');
 rollback;
 `;
 }

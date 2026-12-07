@@ -20,7 +20,7 @@ function lockManager(){
 }
 
 // DOM dan Supabase lokal: pengujian tidak mengakses jaringan atau data pembeli.
-function boot({sdk=true,configured=true,missingConfig=false,clientError=false,stored={},reducedMotion=true,request,upload,locks=lockManager(),sharedStorage}={}) {
+function boot({sdk=true,configured=true,missingConfig=false,clientError=false,stored={},reducedMotion=true,request,upload,removeMedia,locks=lockManager(),sharedStorage}={}) {
   const timers=[],calls=[],storage=sharedStorage||new Map(Object.entries(stored)),elements=new Map(),windowEvents={};
   class Element {
     constructor(id='') {
@@ -70,10 +70,10 @@ function boot({sdk=true,configured=true,missingConfig=false,clientError=false,st
       };
       return builder;
     },
-    rpc(name,args){return dispatch(name==='place_order'?{rpc:name,table:'orders',action:'insert',value:args.p_order,requestId:args.p_request_id}:name==='admin_set_site'?{rpc:name,table:'site',action:'patch',key:args.p_key,value:args.p_value}:{rpc:name,table:args.p_table,action:'delete'});},
+    rpc(name,args){return dispatch(name==='place_order'?{rpc:name,table:'orders',action:'insert',value:args.p_order,requestId:args.p_request_id}:name==='admin_set_site'?{rpc:name,table:'site',action:'patch',key:args.p_key,value:args.p_value}:name==='admin_claim_media_cleanup'?{rpc:name,paths:Array.from(args.p_paths)}:{rpc:name,table:args.p_table,action:'delete'});},
     auth:{getSession:()=>new Promise(()=>{}),onAuthStateChange(){},signOut:async()=>({error:null})},
     storage:{from:()=>({
-      remove:paths=>{calls.push({action:'removeMedia',paths:Array.from(paths)});return Promise.resolve({error:null});},
+      remove:paths=>{calls.push({action:'removeMedia',paths:Array.from(paths)});return removeMedia?removeMedia(paths):Promise.resolve({data:Array.from(paths,name=>({name})),error:null});},
       upload:(name,file)=>upload?upload(name,file):Promise.resolve({error:null}),
       getPublicUrl:name=>({data:{publicUrl:media.replace('photo.webp',name)}})
     })}
@@ -491,11 +491,78 @@ for(const owner of ['products','archive','site','draft'])test(`media used by ${o
   assert.equal(app.calls.some(q=>q.action==='removeMedia'),false);
 });
 
-test('unreferenced media is retained until cleanup can coordinate reference writes',async()=>{
+test('unreferenced media is retained when the cleanup RPC is unavailable or incomplete',async()=>{
   const app=boot({request:()=>({data:[],error:null})});
   assert.equal(await app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`),false);
   assert.equal(app.calls.some(q=>q.action==='removeMedia'),false);
   assert.match(app.evaluate('cleanupNote(false)'),/tetap disimpan/);
+});
+
+test('only server-claimed media is removed after checking references',async()=>{
+  const app=boot({request:q=>({data:q.rpc==='admin_claim_media_cleanup'?{claimed:['photo.webp'],retained:[]}:[],error:null})});
+  assert.equal(await app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`),true);
+  const claim=app.calls.findIndex(q=>q.rpc==='admin_claim_media_cleanup'),removed=app.calls.findIndex(q=>q.action==='removeMedia');
+  assert.ok(claim>=0&&removed>claim);
+  assert.deepEqual(app.calls[removed].paths,['photo.webp']);
+});
+
+test('a server reference added after client checks prevents media deletion',async()=>{
+  const app=boot({request:q=>({data:q.rpc==='admin_claim_media_cleanup'?{claimed:[],retained:['photo.webp']}:[],error:null})});
+  assert.equal(await app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`),false);
+  assert.equal(app.calls.some(q=>q.action==='removeMedia'),false);
+});
+
+for(const reply of [null,{}, {claimed:['other.webp'],retained:[]},{claimed:['photo.webp','photo.webp'],retained:[]},{claimed:['photo.webp'],retained:['photo.webp']}])test(`invalid cleanup claims never delete files (${JSON.stringify(reply)})`,async()=>{
+  const app=boot({request:q=>({data:q.rpc==='admin_claim_media_cleanup'?reply:[],error:null})});
+  assert.equal(await app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`),false);
+  assert.equal(app.calls.some(q=>q.action==='removeMedia'),false);
+});
+
+test('missing media migration retains files with a setup notice',async()=>{
+  const app=boot({request:q=>({data:[],error:q.rpc==='admin_claim_media_cleanup'?{code:'PGRST202',message:'function missing'}:null})});
+  assert.equal(await app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`),false);
+  assert.equal(app.calls.some(q=>q.action==='removeMedia'),false);
+  assert.match(app.evaluate('cleanupNote(false)'),/migrasi SQL media/);
+});
+
+test('a failed Storage deletion can retry the same server claim',async()=>{
+  let removals=0;
+  const app=boot({request:q=>({data:q.rpc==='admin_claim_media_cleanup'?{claimed:['photo.webp'],retained:[]}:[],error:null}),removeMedia:()=>++removals===1?{data:null,error:new Error('fixture deletion failed')}:{data:[{name:'photo.webp'}],error:null}});
+  assert.equal(await app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`),false);
+  assert.equal(await app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`),true);
+  assert.equal(app.calls.filter(q=>q.rpc==='admin_claim_media_cleanup').length,2);
+  assert.equal(removals,2);
+});
+
+test('an empty Storage confirmation does not report cleanup success',async()=>{
+  const app=boot({request:q=>({data:q.rpc==='admin_claim_media_cleanup'?{claimed:['photo.webp'],retained:[]}:[],error:null}),removeMedia:()=>({data:[],error:null})});
+  assert.equal(await app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`),false);
+});
+
+test('a cleanup claim returned after switching sessions never removes media',async()=>{
+  const gate=deferred();let claiming=false;
+  const app=boot({request:q=>{if(q.rpc==='admin_claim_media_cleanup'){claiming=true;return gate.promise}return {data:[],error:null}}});
+  app.evaluate("setSession({user:{id:'admin-A'}})");
+  const pending=app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`);await waitFor(()=>claiming);
+  app.evaluate("setSession({user:{id:'admin-B'}})");gate.resolve({data:{claimed:['photo.webp'],retained:[]},error:null});
+  assert.equal(await pending,false);assert.equal(app.calls.some(q=>q.action==='removeMedia'),false);
+});
+
+test('large media cleanup uses bounded claims and confirms each batch',async()=>{
+  const urls=Array.from({length:205},(_,index)=>media.replace('photo.webp',`fixture-${index}.webp`));
+  const app=boot({request:q=>({data:q.rpc==='admin_claim_media_cleanup'?{claimed:q.paths,retained:[]}:[],error:null})});
+  assert.equal(await app.evaluate(`cleanupMedia(${JSON.stringify(urls)})`),true);
+  assert.deepEqual(app.calls.filter(q=>q.rpc==='admin_claim_media_cleanup').map(q=>q.paths.length),[100,100,5]);
+  assert.equal(app.calls.filter(q=>q.action==='removeMedia').flatMap(q=>q.paths).length,205);
+});
+
+test('product deletion claims its old media only after the database accepts the change',async()=>{
+  const app=boot({request:q=>({data:q.rpc==='admin_claim_media_cleanup'?{claimed:['photo.webp'],retained:[]}:[],error:null})});
+  app.evaluate(`CAN=true;LOADED=true;ALL=[${JSON.stringify({...product,img:media})}];CD='live'`);
+  const target=new app.Element();target.dataset={a:'del',id:'live'};
+  await app.elements.get('#admin').emit('click',target);
+  const deleted=app.calls.findIndex(q=>q.action==='delete'),claimed=app.calls.findIndex(q=>q.rpc==='admin_claim_media_cleanup'),removed=app.calls.findIndex(q=>q.action==='removeMedia');
+  assert.ok(deleted>=0&&claimed>deleted&&removed>claimed);
 });
 
 test('a delayed cleanup snapshot cannot delete media restored by another editor',async()=>{
@@ -928,6 +995,40 @@ for(const separateClients of [false,true])test(`parallel appearance uploads pres
   assert.deepEqual(Object.keys(config).sort(),['heroM','heroW']);
   assert.deepEqual(Object.keys(JSON.parse(b.evaluate('JSON.stringify(CFG)'))).sort(),['heroM','heroW']);
   assert.equal([...a.calls,...(b===a?[]:b.calls)].some(q=>q.table==='site'&&q.action==='upsert'),false);
+});
+
+test('replacing an appearance upload claims and removes its previous media after saving',async()=>{
+  let config={heroM:media};
+  const app=boot({request:q=>{
+    if(q.rpc==='admin_set_site'){const previous=config[q.key]??null;config[q.key]=q.value;return {data:{previous,data:structuredClone(config)},error:null}}
+    if(q.rpc==='admin_claim_media_cleanup')return {data:{claimed:q.paths,retained:[]},error:null};
+    return {data:q.table==='site'?(q.exact?[{data:structuredClone(config)}]:{data:structuredClone(config)}):[],error:null};
+  }});
+  app.evaluate("CAN=true;AT='tampilan'");
+  const input=Object.assign(new app.Element(),{dataset:{cfg:'heroM'},files:[{name:'replacement.webp',type:'image/webp',size:1}]});
+  await app.elements.get('#admin').emit('change',input);
+  assert.notEqual(config.heroM,media);
+  const saved=app.calls.findIndex(q=>q.rpc==='admin_set_site'),claimed=app.calls.findIndex(q=>q.rpc==='admin_claim_media_cleanup'),removed=app.calls.findIndex(q=>q.action==='removeMedia');
+  assert.ok(saved>=0&&claimed>saved&&removed>claimed);
+  assert.deepEqual(app.calls[claimed].paths,['photo.webp']);
+  assert.deepEqual(app.calls[removed].paths,['photo.webp']);
+  assert.match(app.elements.get('#admin').innerHTML,/<p class="flash">Tersimpan<\/p>/);
+});
+
+test('replacing an appearance upload preserves old media still shared by another slot',async()=>{
+  let config={heroM:media,heroW:media};
+  const app=boot({request:q=>{
+    if(q.rpc==='admin_set_site'){const previous=config[q.key]??null;config[q.key]=q.value;return {data:{previous,data:structuredClone(config)},error:null}}
+    if(q.rpc==='admin_claim_media_cleanup')return {data:{claimed:q.paths,retained:[]},error:null};
+    return {data:q.table==='site'?(q.exact?[{data:structuredClone(config)}]:{data:structuredClone(config)}):[],error:null};
+  }});
+  app.evaluate("CAN=true;AT='tampilan'");
+  const input=Object.assign(new app.Element(),{dataset:{cfg:'heroM'},files:[{name:'replacement.webp',type:'image/webp',size:1}]});
+  await app.elements.get('#admin').emit('change',input);
+  assert.notEqual(config.heroM,media);assert.equal(config.heroW,media);
+  assert.ok(app.calls.some(q=>q.rpc==='admin_set_site'));
+  assert.equal(app.calls.some(q=>q.rpc==='admin_claim_media_cleanup'||q.action==='removeMedia'),false);
+  assert.match(app.elements.get('#admin').innerHTML,/<p class="flash">Tersimpan<\/p>/);
 });
 
 test('resetting one appearance slot preserves a newer slot from another tab',async()=>{
