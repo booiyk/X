@@ -13,6 +13,7 @@ Pesanan checkout disimpan di Supabase; pembayaran dikonfirmasi manual dan belum 
 - `tests/storefront.test.cjs` — pengujian regresi lokal, tanpa dependency tambahan
 - `tests/orders-guard.cjs` — pengujian trigger pesanan pada PostgreSQL test
 - `tests/supabase-integration.cjs` — pengujian schema, RPC, dan RLS dengan fixture PostgreSQL
+- `tests/orders-concurrency.cjs` — pengujian dua koneksi PostgreSQL pada batas pesanan
 
 ## Pengujian lokal
 
@@ -40,9 +41,17 @@ node tests/supabase-integration.cjs x_local_test
 
 Runner integrasi membuat fixture `auth`/`storage`, memasang seluruh schema dua kali, dan menguji RPC/RLS dalam transaksi yang dibatalkan di akhir. Tidak ada PostgreSQL atau dependency yang dipasang oleh runner. Hasil ini memeriksa SQL lokal, bukan layanan Auth/Storage/PostgREST Supabase live.
 
-Hasil verifikasi perbaikan audit: **48 tes JavaScript**, **45 pemeriksaan trigger**, dan **21 pemeriksaan integrasi SQL** lulus di PostgreSQL 17.12. Pemeriksaan tambahan dengan dua koneksi PostgreSQL bersamaan mengembalikan satu pesanan yang sama dan menyimpan satu baris. Pengujian JavaScript mencakup respons pesanan hilang dan reload, kegagalan penyimpanan browser, unggahan saat berpindah editor, draft saat sesi berakhir, status pesanan, dan media bersama; semuanya memakai backend tiruan.
+Pengujian konkurensi juga memakai database test **kosong** tersendiri:
 
-Verifikasi browser dengan backend development/test: buka tautan produk langsung, ubah keranjang saat checkout, muat ulang setelah mengetik alamat, dan pindah negara untuk memeriksa kolom wilayah/kode pos. Pengujian otomatis ini belum memverifikasi tampilan browser atau aturan RLS Supabase yang sudah terpasang.
+```sh
+node tests/orders-concurrency.cjs x_concurrency_test
+```
+
+Runner ini memasang fixture/schema dan menyimpan data uji agar dua koneksi dapat saling melihat transaksi; data fixture tetap berada di database test setelah selesai. Jangan gunakan database development berisi data pengguna atau database production. Runner menolak database yang sudah memiliki tabel public/schema auth/storage.
+
+Hasil terbaru: **62 tes JavaScript**, **45 pemeriksaan trigger**, **21 pemeriksaan integrasi SQL**, dan **5 pemeriksaan konkurensi** lulus di PostgreSQL 17.12. Tes dua koneksi memeriksa UUID sama, UUID berbeda pada batas 20, dan insert langsung. Pengujian JavaScript mencakup pergantian UID, respons admin terlambat, penguncian status setelah render ulang, dua tab berbagi storage, serta kegagalan penyimpanan konfirmasi; semuanya memakai backend tiruan.
+
+Chrome nyata pada localhost dengan backend fixture juga lulus untuk form checkout, dua tab saat respons hilang/sukses, draft sesuai UID, status tetap terkunci setelah render, serta overflow rute utama pada viewport 390 × 844. Tidak ada exception browser yang tidak tertangani. Pengujian tersebut tidak menjalankan login atau operasi tulis Supabase production.
 
 ## Perbaikan 7 Desember 2026
 
@@ -68,6 +77,15 @@ Verifikasi browser dengan backend development/test: buka tautan produk langsung,
 - Pengguna nonadmin yang login dapat membaca produk publik. Produk asli tanpa deskripsi memakai teks netral, dan halaman produk membedakan proses memuat, koneksi gagal, serta 404.
 
 **Urutan penerapan:** pasang dan verifikasi `supabase.sql` terbaru sebelum merilis frontend ini. Checkout dan hapus semua kini membutuhkan kedua RPC di atas; versi database lama belum mendukungnya. Commit/push file tidak menerapkan SQL ke Supabase live. Lihat [laporan audit dan status perbaikan](AUDIT-2026-12-07.md).
+
+### Perbaikan empat temuan verifikasi lanjutan
+
+- Draft/cache admin diikat ke UID. Sesi yang berakhir dapat dipulihkan oleh UID yang sama; logout eksplisit/pergantian UID membuang state privat. Respons operasi lama tidak diterapkan pada sesi baru.
+- Penguncian status disimpan per ID pesanan sehingga tetap berlaku setelah render ulang. Penyelesaian update juga membatalkan pemuatan data lama yang dapat mengembalikan status sebelumnya.
+- Checkout memakai Web Locks untuk menyelaraskan tab pada origin yang sama, membaca ulang permintaan tertunda di dalam kunci, dan menyimpan tanda konfirmasi tanpa data pembeli. Browser yang tidak mendukung kunci ini diminta memakai browser terbaru; pengiriman dihentikan untuk mencegah duplikasi. Jalankan situs melalui HTTPS atau localhost.
+- Trigger pesanan memakai kunci transaksi bersama sebelum menghitung jumlah pesanan, termasuk insert langsung. Waktu server diambil setelah memperoleh kunci. Pada batas 19 pesanan, request ke-20 diterima dan request bersamaan berikutnya ditolak; retry UUID yang sama tetap diterima.
+
+**SQL perlu diterapkan ulang** meskipun versi sebelumnya sudah berhasil dijalankan: fungsi `orders_insert_guard()` kini memiliki penguncian batas pesanan. Perubahan ini tidak menghapus data lama. Rincian reproduksi dan hasil perbaikannya ada di [laporan verifikasi](VERIFICATION-2026-12-07.md).
 
 ## 1. Siapkan Supabase (sekali saja)
 1. Daftar di supabase.com, lalu **New project**. Simpan kata sandi database-nya.

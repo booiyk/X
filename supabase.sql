@@ -32,6 +32,7 @@
 -- 10. Nomor/kontak/alamat wajib; nama dan harga item berasal dari products.
 -- 11. RPC admin_delete_all: audit dan hapus dalam satu transaksi.
 -- 12. Produk publik dapat dibaca anon dan pengguna authenticated nonadmin.
+-- 13. Batas pesanan diserialkan antartransaksi, termasuk insert langsung.
 
 -- ===== Admin: hanya akun dengan email ini yang boleh menulis =====
 create or replace function public.is_admin()
@@ -196,9 +197,11 @@ begin
     or (new.info ->> 'country' <> 'Singapura' and new.info ->> 'zip' !~ '^[0-9]{5}$') then
     raise exception 'kode pos tidak valid';
   end if;
+  -- Kunci bersama mencakup RPC dengan UUID berbeda dan insert langsung.
+  perform pg_advisory_xact_lock(hashtextextended('public.orders:minute-limit',0));
   new.status := 'baru';
-  new.ts := (extract(epoch from now()) * 1000)::bigint;
-  if (select count(*) from public.orders where ts > (extract(epoch from now()) * 1000)::bigint - 60000) >= 20 then
+  new.ts := (extract(epoch from clock_timestamp()) * 1000)::bigint;
+  if (select count(*) from public.orders where ts > new.ts - 60000) >= 20 then
     raise exception 'terlalu banyak pesanan, coba lagi sebentar';
   end if;
   if new.ship is null or new.ship not in (25000, 60000) then

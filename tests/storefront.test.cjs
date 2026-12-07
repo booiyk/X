@@ -14,10 +14,14 @@ const deferred = () => {
   const promise = new Promise(r => { resolve = r; });
   return {promise,resolve};
 };
+function lockManager(){
+  let tail=Promise.resolve();
+  return {request(_name,fn){const result=tail.then(fn);tail=result.catch(()=>{});return result;}};
+}
 
 // DOM dan Supabase lokal: pengujian tidak mengakses jaringan atau data pembeli.
-function boot({sdk=true,configured=true,missingConfig=false,clientError=false,stored={},reducedMotion=true,request,upload}={}) {
-  const timers=[],calls=[],storage=new Map(Object.entries(stored)),elements=new Map();
+function boot({sdk=true,configured=true,missingConfig=false,clientError=false,stored={},reducedMotion=true,request,upload,locks=lockManager(),sharedStorage}={}) {
+  const timers=[],calls=[],storage=sharedStorage||new Map(Object.entries(stored)),elements=new Map();
   class Element {
     constructor(id='') {
       this.id=id;this.dataset={};this.style={};this.children=[];this.events={};
@@ -67,7 +71,7 @@ function boot({sdk=true,configured=true,missingConfig=false,clientError=false,st
       return builder;
     },
     rpc(name,args){return dispatch(name==='place_order'?{rpc:name,table:'orders',action:'insert',value:args.p_order,requestId:args.p_request_id}:{rpc:name,table:args.p_table,action:'delete'});},
-    auth:{getSession:()=>new Promise(()=>{}),onAuthStateChange(){}},
+    auth:{getSession:()=>new Promise(()=>{}),onAuthStateChange(){},signOut:async()=>({error:null})},
     storage:{from:()=>({
       remove:paths=>{calls.push({action:'removeMedia',paths:Array.from(paths)});return Promise.resolve({error:null});},
       upload:(name,file)=>upload?upload(name,file):Promise.resolve({error:null}),
@@ -79,7 +83,7 @@ function boot({sdk=true,configured=true,missingConfig=false,clientError=false,st
     localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
     FormData:class extends Map {constructor(form){super(form.entries);}},
     setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},addEventListener(){},scrollTo(){},
-    crypto:webcrypto,URL,console:{error(){}},X_CONFIG:configured?{SUPABASE_URL:'https://example.invalid',SUPABASE_ANON_KEY:'test-placeholder'}:{}
+    navigator:{locks},crypto:webcrypto,URL,console:{error(){}},X_CONFIG:configured?{SUPABASE_URL:'https://example.invalid',SUPABASE_ANON_KEY:'test-placeholder'}:{}
   };
   context.window=context;
   if(missingConfig)delete context.X_CONFIG;
@@ -501,14 +505,14 @@ test('bulk deletion uses the atomic audit RPC and stops when it fails',async()=>
 test('session expiry hides the editor and restores its unsaved draft after login',async()=>{
   const app=boot();app.elements.get('#admin').hidden=false;
   app.context.location.hash='#/admin';
-  app.evaluate("CAN=true;ED={kind:'p',id:'A',data:{n:'Old title'}};PH=[];ORDERS=[{id:'private'}]");
+  app.evaluate("setSession({user:{id:'admin-A'}});ED={kind:'p',id:'A',data:{n:'Old title'}};PH=[];ORDERS=[{id:'private'}]");
   app.elements.set('#af',editorForm(app,'Unsaved title'));
   app.evaluate('setSession(null)');
   await new Promise(r=>setImmediate(r));
   assert.equal(app.evaluate('ORDERS.length'),0);
   assert.match(app.elements.get('#admin').innerHTML,/Masuk admin/);
   assert.doesNotMatch(app.elements.get('#admin').innerHTML,/id="af"/);
-  app.evaluate('setSession({})');
+  app.evaluate("setSession({user:{id:'admin-A'}})");
   await new Promise(r=>setImmediate(r));
   assert.match(app.elements.get('#admin').innerHTML,/value="Unsaved title"/);
   assert.match(app.elements.get('#admin').innerHTML,/Draft deskripsi/);
@@ -518,14 +522,14 @@ test('session expiry during upload preserves the fields captured before locking'
   const gate=deferred();let uploading=false;
   const app=boot({upload:()=>{uploading=true;return gate.promise;}});
   app.elements.get('#admin').hidden=false;app.context.location.hash='#/admin';
-  app.evaluate("CAN=true;ED={kind:'p',id:'A',data:{n:'Old title'}};PH=[]");
+  app.evaluate("setSession({user:{id:'admin-A'}});ED={kind:'p',id:'A',data:{n:'Old title'}};PH=[]");
   app.elements.set('#af',editorForm(app,'Draft before upload'));
   const input=new app.Element('pf');input.files=[{name:'fixture.mp4',type:'video/mp4',size:1}];
   const pending=app.elements.get('#admin').emit('change',input);
   await waitFor(()=>uploading);
   app.evaluate('setSession(null)');
   gate.resolve({error:null});await pending;
-  app.evaluate('setSession({})');
+  app.evaluate("setSession({user:{id:'admin-A'}})");
   assert.match(app.elements.get('#admin').innerHTML,/value="Draft before upload"/);
   assert.equal(app.evaluate('PH.length'),1);
 });
@@ -547,4 +551,127 @@ test('product loading and connection errors are distinct from a confirmed 404',(
   assert.doesNotMatch(app.elements.get('#pdp').innerHTML,/Produk tidak ditemukan/);
   app.evaluate('LOADERR=false;route()');
   assert.match(app.elements.get('#pdp').innerHTML,/Produk tidak ditemukan/);
+});
+
+for(const transition of ['direct','expiry','logout'])test(`admin state is cleared across identities (${transition})`,async()=>{
+  const app=boot();app.elements.get('#admin').hidden=false;app.context.location.hash='#/admin';
+  app.evaluate("setSession({user:{id:'admin-A'}})");await new Promise(r=>setImmediate(r));
+  app.evaluate("AT='pesanan';ED={kind:'p',id:'private-A',data:{n:'Private draft A'}};PH=['private-media-A'];PHDEL=['removed-A'];ORDERS=[{id:'order-A',no:'Private order A',items:[],info:{address:'Private address A'}}];renderAdmin()");
+  if(transition==='expiry')app.evaluate('setSession(null)');
+  if(transition==='logout'){
+    const out=new app.Element();out.dataset.a='out';await app.elements.get('#admin').emit('click',out);
+    assert.equal(app.evaluate('ED'),null,'explicit logout discards the draft');
+  }
+  app.evaluate("setSession({user:{id:'customer-B'}})");
+  assert.equal(app.evaluate('ED'),null);
+  assert.equal(app.evaluate('ORDERS.length'),0);
+  assert.equal(app.evaluate('PH.length+PHDEL.length'),0);
+  assert.doesNotMatch(app.elements.get('#admin').innerHTML,/Private (draft|order|address)/);
+});
+
+test('an admin response from an old identity cannot repopulate the new session',async()=>{
+  const gate=deferred();let reads=0;
+  const app=boot({request:q=>q.table==='orders'?(++reads===1?gate.promise:{data:[],error:null}):{data:[],error:null}});
+  app.evaluate("setSession({user:{id:'admin-A'}})");await waitFor(()=>reads===1);
+  app.evaluate("setSession({user:{id:'customer-B'}})");
+  gate.resolve({data:[{id:'private-A',no:'Private order A'}],error:null});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(app.evaluate('ORDERS.length'),0);
+});
+
+test('a save response after switching account does not reveal the previous draft',async()=>{
+  const gate=deferred();let saving=false;
+  const app=boot({request:q=>{if(q.action==='upsert'){saving=true;return gate.promise}return {data:[],error:null}}});
+  app.elements.get('#admin').hidden=false;app.context.location.hash='#/admin';
+  app.evaluate("setSession({user:{id:'admin-A'}});ED={kind:'p',id:'A',data:{n:'Private draft A'}};PH=[]");
+  const pending=app.elements.get('#admin').emit('submit',editorForm(app,'Private draft A'));
+  await waitFor(()=>saving);app.evaluate("setSession({user:{id:'customer-B'}})");
+  gate.resolve({error:null});await pending;
+  assert.doesNotMatch(app.elements.get('#admin').innerHTML,/Private draft A/);
+});
+
+for(const succeeds of [true,false])test(`status lock survives rerenders and releases after completion (${succeeds})`,async()=>{
+  const gate=deferred();let writes=0;
+  const app=boot({request:q=>{if(q.action==='update'){writes++;return gate.promise}return {data:[],error:null}}});
+  app.evaluate("CAN=true;AT='pesanan';ORDERS=[{id:'order-1',no:'TEST',status:'baru',items:[]}]");
+  const input=new app.Element();input.dataset.st='order-1';input.value='diproses';
+  const pending=app.elements.get('#admin').emit('change',input);await waitFor(()=>writes===1);
+  app.evaluate('renderAdmin()');
+  assert.match(app.elements.get('#admin').innerHTML,/<select data-st="order-1" disabled>/);
+  const second=new app.Element();second.dataset.st='order-1';second.value='dikirim';
+  await app.elements.get('#admin').emit('change',second);assert.equal(writes,1);
+  gate.resolve({error:succeeds?null:new Error('update refused')});await pending;
+  assert.equal(app.evaluate('ORDERS[0].status'),succeeds?'diproses':'baru');
+  assert.doesNotMatch(app.evaluate('listO()'),/<select[^>]* disabled>/);
+  second.value='dikirim';await app.elements.get('#admin').emit('change',second);assert.equal(writes,2);
+});
+
+test('a data read begun before a status update cannot restore the old status',async()=>{
+  const read=deferred();let reading=false;
+  const app=boot({request:q=>{
+    if(q.table==='orders'&&q.action==='select'){reading=true;return read.promise}
+    return {data:q.table==='products'?[product]:[],error:null};
+  }});
+  app.evaluate("CAN=true;ORDERS=[{id:'order-1',no:'TEST',status:'baru',items:[]}]");
+  const pending=app.evaluate('loadAll()');await waitFor(()=>reading);
+  const input=new app.Element();input.dataset.st='order-1';input.value='dikirim';
+  await app.elements.get('#admin').emit('change',input);
+  read.resolve({data:[{id:'order-1',status:'baru'}],error:null});await pending;
+  assert.equal(app.evaluate('ORDERS[0].status'),'dikirim');
+});
+
+for(const firstResult of ['lost','success'])test(`two open checkout tabs share one order (${firstResult})`,async()=>{
+  const locks=lockManager(),sharedStorage=new Map(),gate=deferred(),requests=[];
+  const request=q=>{
+    if(q.rpc==='place_order'){requests.push(q);return requests.length===1?gate.promise:{data:{no:q.value.no},error:null}}
+    return {data:q.table==='products'?[product]:[],error:null};
+  };
+  const a=boot({locks,sharedStorage,request}),b=boot({locks,sharedStorage,request});
+  const fa=checkoutAtPayment(a),fb=checkoutAtPayment(b);
+  a.evaluate('saveCart()');
+  const first=a.elements.get('#checkout').emit('submit',fa);await waitFor(()=>requests.length===1);
+  const second=b.elements.get('#checkout').emit('submit',fb);
+  gate.resolve(firstResult==='lost'?{error:{message:'response lost'}}:{data:{no:requests[0].value.no},error:null});
+  await Promise.all([first,second]);
+  assert.equal(new Set(requests.map(q=>q.requestId)).size,1);
+  assert.equal(requests.length,firstResult==='lost'?2:1);
+  assert.equal(b.evaluate('step'),4);
+  assert.equal(b.evaluate('cart.length'),0);
+});
+
+test('checkout without browser locks sends no order',async()=>{
+  const app=boot({locks:null});
+  await app.elements.get('#checkout').emit('submit',checkoutAtPayment(app));
+  assert.equal(app.calls.some(q=>q.rpc==='place_order'),false);
+  assert.match(app.elements.get('#checkout').innerHTML,/browser terbaru/i);
+});
+
+test('refreshing the same authenticated identity preserves its current editor',async()=>{
+  const app=boot();app.evaluate("setSession({user:{id:'admin-A'}})");await new Promise(r=>setImmediate(r));
+  app.evaluate("ED={kind:'p',id:'A',data:{n:'Current draft'}};ORDERS=[{id:'order-A'}]");
+  const reads=app.calls.length;app.evaluate("setSession({user:{id:'admin-A'}})");
+  assert.equal(app.evaluate('ED.data.n'),'Current draft');
+  assert.equal(app.evaluate('ORDERS.length'),1);assert.equal(app.calls.length,reads);
+});
+
+test('failure to save confirmation retains the same request for a retry',async()=>{
+  const app=boot(),form=checkoutAtPayment(app),save=app.context.localStorage.setItem;
+  app.context.localStorage.setItem=(key,value)=>{if(key==='x_order_result')throw new Error('quota');save(key,value)};
+  await app.elements.get('#checkout').emit('submit',form);
+  assert.equal(app.evaluate('step'),3);assert.ok(app.storage.has('x_order_pending'));
+  assert.match(app.elements.get('#checkout').innerHTML,/Konfirmasi ulang/);
+  app.context.localStorage.setItem=save;
+  await app.elements.get('#checkout').emit('submit',form);
+  const requests=app.calls.filter(q=>q.rpc==='place_order');
+  assert.equal(requests.length,2);assert.equal(requests[0].requestId,requests[1].requestId);
+  assert.equal(app.evaluate('step'),4);
+});
+
+test('media cleanup never continues under a different identity after awaiting reads',async()=>{
+  const gate=deferred();let reading=false;
+  const app=boot({request:q=>{if(q.exact){reading=true;return gate.promise}return {data:[],error:null}}});
+  app.evaluate("setSession({user:{id:'admin-A'}})");
+  const pending=app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`);await waitFor(()=>reading);
+  app.evaluate("setSession({user:{id:'customer-B'}})");gate.resolve({data:[],count:0,error:null});
+  assert.equal(await pending,false);assert.equal(app.calls.some(q=>q.action==='removeMedia'),false);
 });
