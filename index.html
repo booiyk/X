@@ -1324,22 +1324,16 @@ let sb=null;
 if(window.supabase&&configured){try{sb=supabase.createClient(CF.SUPABASE_URL,CF.SUPABASE_ANON_KEY)}catch(e){}}
 if(configured||!window.X_CONFIG){ITEMS=[];ARCHDB=[];LOADED=!sb;LOADERR=!sb;ARCHERR=!sb;SAMPLE=false}
 async function setCfg(key,value){
-  if(!navigator.locks)throw new Error('Gunakan browser terbaru untuk menyimpan tampilan dengan aman.');
   const epoch=authVersion;
-  return navigator.locks.request('x_site_config',async()=>{
-    if(epoch!==authVersion)return null;
-    const {data,error}=await sb.from('site').select('data').eq('id','config').maybeSingle();
-    if(error)throw error;
-    if(epoch!==authVersion)return null;
-    const current=data?data.data:{};
-    if(!current||typeof current!=='object'||Array.isArray(current))throw new Error('Konfigurasi tampilan tidak valid.');
-    const next={...current},previous=next[key];
-    if(value===undefined)delete next[key];else next[key]=value;
-    await ok(sb.from('site').upsert({id:'config',data:next}));
-    if(epoch!==authVersion)return null;
-    await loadAll();
-    return epoch===authVersion?{previous}:null;
-  });
+  const {data,error}=await sb.rpc('admin_set_site',{p_key:key,p_value:value??null});
+  if(epoch!==authVersion)return null;
+  if(error){
+    if(error.code==='PGRST202'||error.code==='42883')throw new Error('Penyimpanan Tampilan belum siap. Terapkan migrasi SQL Tampilan terbaru di Supabase, lalu coba lagi.');
+    throw error;
+  }
+  if(!data||!Object.hasOwn(data,'previous')||!data.data||typeof data.data!=='object'||Array.isArray(data.data))throw new Error('Konfirmasi penyimpanan Tampilan tidak valid. Muat ulang lalu coba lagi.');
+  await loadAll();
+  return epoch===authVersion?data:null;
 }
 let loadSeq=0;
 async function loadAll(){

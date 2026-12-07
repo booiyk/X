@@ -33,6 +33,7 @@
 -- 11. RPC admin_delete_all: audit dan hapus dalam satu transaksi.
 -- 12. Produk publik dapat dibaca anon dan pengguna authenticated nonadmin.
 -- 13. Batas pesanan diserialkan antartransaksi, termasuk insert langsung.
+-- 14. RPC admin_set_site: perubahan satu slot Tampilan digabungkan secara atomik.
 
 -- ===== Admin: hanya akun dengan email ini yang boleh menulis =====
 create or replace function public.is_admin()
@@ -112,7 +113,39 @@ drop policy if exists "admin arsip"   on archive;
 drop policy if exists "admin tampilan" on site;
 create policy "admin produk"   on products for all to authenticated using (public.is_admin()) with check (public.is_admin());
 create policy "admin arsip"    on archive  for all to authenticated using (public.is_admin()) with check (public.is_admin());
-create policy "admin tampilan" on site     for all to authenticated using (public.is_admin()) with check (public.is_admin());
+-- Tulis Tampilan hanya lewat RPC agar client lama tidak menimpa seluruh konfigurasi.
+
+-- Penguncian baris berlaku lintas perangkat, termasuk saat konfigurasi belum ada.
+create or replace function public.admin_set_site(p_key text, p_value text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_current jsonb;
+  v_next jsonb;
+begin
+  if not public.is_admin() then raise exception 'akses admin diperlukan'; end if;
+  if p_key is null or p_key not in ('heroM','heroW','video','videoM') then
+    raise exception 'slot tampilan tidak dikenal';
+  end if;
+  if p_value is not null and p_value !~ '^https://[^[:space:]/?#@]+([/?#][^[:space:]]*)?$' then
+    raise exception 'URL tampilan harus HTTPS dan valid';
+  end if;
+  insert into public.site(id,data) values('config','{}'::jsonb) on conflict(id) do nothing;
+  select data into v_current from public.site where id='config' for update;
+  if jsonb_typeof(v_current) is distinct from 'object' then
+    raise exception 'konfigurasi tampilan tidak valid';
+  end if;
+  v_next := case when p_value is null then v_current - p_key
+    else jsonb_set(v_current,array[p_key],to_jsonb(p_value)) end;
+  update public.site set data=v_next where id='config';
+  return jsonb_build_object('previous',v_current->p_key,'data',v_next);
+end;
+$$;
+revoke all on function public.admin_set_site(text,text) from public, anon;
+grant execute on function public.admin_set_site(text,text) to authenticated;
 
 -- ===== Pesanan: pembeli boleh membuat, hanya admin yang boleh membaca/mengubah =====
 -- Total dan status tetap dihitung/dipaksa di server (lihat trigger di bawah).

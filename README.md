@@ -15,6 +15,14 @@ Pesanan checkout disimpan di Supabase; pembayaran dikonfirmasi manual dan belum 
 - `tests/orders-guard.cjs` — pengujian trigger pesanan pada PostgreSQL test
 - `tests/supabase-integration.cjs` — pengujian schema, RPC, dan RLS dengan fixture PostgreSQL
 - `tests/orders-concurrency.cjs` — pengujian dua koneksi PostgreSQL pada batas pesanan
+- `tests/site-concurrency.cjs` — pengujian perubahan Tampilan melalui dua koneksi PostgreSQL
+- `migrations/20261207_atomic_site_config.sql` — pembaruan Tampilan untuk database yang sudah terpasang
+
+## Memperbarui Tampilan pada instalasi yang sudah ada
+
+Jalankan [migrasi Tampilan](migrations/20261207_atomic_site_config.sql) di SQL Editor Supabase setelah memverifikasinya pada database test/development. File ini menambahkan RPC `admin_set_site` dan membatasi perubahan Tampilan agar melalui RPC tersebut; data konfigurasi dan fungsi/email admin tidak diubah. Pemasangan baru tetap memakai `supabase.sql`.
+
+Setelah migrasi berhasil, muat ulang dashboard agar memakai frontend terbaru. Tab versi lama ditolak jika mencoba menulis seluruh konfigurasi. Jika RPC belum terpasang, penyimpanan menampilkan pesan untuk menerapkan migrasi; aplikasi tidak kembali ke cara simpan yang dapat menimpa slot lain. Commit/push tidak menjalankan migrasi pada Supabase live.
 
 ## Pengujian lokal
 
@@ -34,7 +42,7 @@ node tests/browser-concurrency.cjs "/path/to/google-chrome"
 
 Argumen path boleh dihilangkan pada macOS dengan Chrome di lokasi standar. Runner memakai profil sementara, Web Locks browser asli, form checkout dan input file asli, serta backend fixture di `127.0.0.1`; permintaan ke layanan eksternal diblokir. Profil dan proses yang dibuat runner dibersihkan setelah selesai. Runner tidak memasang software atau memakai konfigurasi/kredensial Supabase.
 
-Perbaikan antartab terbaru mencakup konfirmasi checkout yang terikat pada rincian pesanan, perubahan jumlah keranjang dari penyimpanan terbaru, serta penyimpanan setiap slot Tampilan berdasarkan konfigurasi terbaru. Pengurangan keranjang menyimpan penanda UUID bersama isinya supaya retry setelah kegagalan penyimpanan tidak mengurangi barang dua kali. Format keranjang lama tetap dapat dibaca. Koordinasi ini memakai Web Locks pada HTTPS/localhost, dalam browser/profil dan origin yang sama; penyimpanan Tampilan serentak dari perangkat berbeda belum dijamin. Perbaikan frontend ini tidak menambah perubahan SQL.
+Perbaikan antartab mencakup konfirmasi checkout yang terikat pada rincian pesanan dan perubahan jumlah keranjang dari penyimpanan terbaru. Pengurangan keranjang menyimpan penanda UUID bersama isinya supaya retry setelah kegagalan penyimpanan tidak mengurangi barang dua kali. Format keranjang lama tetap dapat dibaca. Keranjang/checkout memakai Web Locks pada HTTPS/localhost, dalam browser/profil dan origin yang sama. Penyimpanan Tampilan memakai transaksi RPC di database, sehingga perubahan slot berbeda dari profil/perangkat berbeda digabungkan tanpa bergantung pada Web Locks browser.
 
 Jika PostgreSQL dan `psql` sudah tersedia, gunakan database test terpisah yang namanya berakhiran `_test`:
 
@@ -56,11 +64,12 @@ Pengujian konkurensi juga memakai database test **kosong** tersendiri:
 
 ```sh
 node tests/orders-concurrency.cjs x_concurrency_test
+node tests/site-concurrency.cjs x_site_concurrency_test
 ```
 
-Runner ini memasang fixture/schema dan menyimpan data uji agar dua koneksi dapat saling melihat transaksi; data fixture tetap berada di database test setelah selesai. Jangan gunakan database development berisi data pengguna atau database production. Runner menolak database yang sudah memiliki tabel public/schema auth/storage.
+Gunakan database kosong tersendiri untuk masing-masing runner. Keduanya memasang fixture/schema dan menyimpan data uji agar dua koneksi dapat saling melihat transaksi; data fixture tetap berada di database test setelah selesai. Jangan gunakan database development berisi data pengguna atau database production. Runner menolak database yang sudah memiliki tabel public/schema auth/storage. Runner Tampilan memeriksa insert pertama, merge slot berbeda, reset, update slot sama, serta rollback transaksi yang sedang ditunggu.
 
-Hasil putaran terbaru: **81 tes JavaScript dan 5 skenario konkurensi Chrome lulus**. Pada putaran SQL sebelumnya, **45 pemeriksaan trigger**, **21 pemeriksaan integrasi SQL**, dan **5 pemeriksaan konkurensi** lulus di PostgreSQL 17.12; SQL tidak berubah dan tidak diuji ulang dalam perbaikan frontend ini. Tes dua koneksi memeriksa UUID sama, UUID berbeda pada batas 20, dan insert langsung. Pengujian JavaScript mencakup pergantian UID, respons admin terlambat, penguncian status setelah render ulang, dua tab berbagi storage, kegagalan penyimpanan konfirmasi/keranjang, checkout baru setelah pesanan lama, dan penyimpanan Tampilan bersamaan; semuanya memakai backend tiruan.
+Hasil putaran terbaru dicatat di [laporan verifikasi](VERIFICATION-2026-12-07.md). Pengujian JavaScript mencakup pergantian UID, respons admin terlambat, penguncian status setelah render ulang, dua tab berbagi storage, kegagalan penyimpanan konfirmasi/keranjang, checkout baru setelah pesanan lama, serta penyimpanan Tampilan melalui RPC. Pengujian PostgreSQL memakai database test terpisah; pengujian browser memakai backend fixture localhost dan mencakup profil browser yang terisolasi untuk Tampilan.
 
 Chrome nyata pada localhost dengan backend fixture juga lulus untuk form checkout, dua tab saat respons hilang/sukses, draft sesuai UID, status tetap terkunci setelah render, serta overflow rute utama pada viewport 390 × 844. Tidak ada exception browser yang tidak tertangani. Pengujian tersebut tidak menjalankan login atau operasi tulis Supabase production.
 

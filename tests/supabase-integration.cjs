@@ -1,10 +1,18 @@
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {spawnSync} = require('node:child_process');
+const assert = require('node:assert/strict');
 const {customerInfo} = require('./orders-guard.cjs');
 
 function buildSQL(){
   const schema=readFileSync(join(__dirname,'..','supabase.sql'),'utf8');
+  const migration=readFileSync(join(__dirname,'..','migrations','20261207_atomic_site_config.sql'),'utf8');
+  const siteRPC=/create or replace function public\.admin_set_site\([\s\S]*?grant execute on function public\.admin_set_site\(text,text\) to authenticated;/;
+  const schemaRPC=schema.match(siteRPC)?.[0],migrationRPC=migration.match(siteRPC)?.[0];
+  assert.ok(schemaRPC&&migrationRPC,'RPC Tampilan tersedia pada skema dan migrasi');
+  assert.equal(migrationRPC,schemaRPC,'RPC dan hak akses migrasi harus identik dengan skema');
+  const migrationBody=migration.match(/(?:^|\n)begin;\n([\s\S]*)\ncommit;\s*$/i)?.[1];
+  assert.ok(migrationBody,'Migrasi dibungkus BEGIN/COMMIT');
   const payload=JSON.stringify({no:'TEST-RPC',items:[{id:'public',n:'Nama palsu',p:1,z:'M',q:1}],ship:25000,total:125000,info:customerInfo});
   return `begin;
 do $$ begin
@@ -56,6 +64,7 @@ select pg_temp.check_result((select count(*)=1 from public.products),'anon hanya
 select pg_temp.check_result((select public.place_order('10000000-0000-0000-0000-000000000001',payload) = jsonb_build_object('no','TEST-RPC') from test_payload),'RPC hanya mengembalikan nomor');
 select pg_temp.check_result((select public.place_order('10000000-0000-0000-0000-000000000001',payload) = jsonb_build_object('no','TEST-RPC') from test_payload),'retry identik berhasil');
 select pg_temp.check_result((select count(*)=0 from public.orders),'anon tidak membaca pesanan');
+select pg_temp.expect_error($q$select public.admin_set_site('heroM','https://example.invalid/hero.webp')$q$,'permission denied','anon ditolak mengubah tampilan');
 select pg_temp.expect_error($q$select public.admin_delete_all('products')$q$,'permission denied','anon ditolak menghapus semua');
 select pg_temp.expect_error($q$select public.place_order('10000000-0000-0000-0000-000000000001',jsonb_set(payload,'{total}','1')) from test_payload$q$,'data berbeda','request UUID tidak dapat digunakan ulang dengan perubahan');
 select pg_temp.expect_error($q$insert into public.orders(no,items,total,ship,info) select null,payload->'items',125000,25000,null from test_payload$q$,'nomor pesanan wajib','insert langsung tanpa kontak ditolak');
@@ -71,13 +80,62 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true);
 select pg_temp.check_result((select count(*)=1 from public.products),'nonadmin login membaca produk publik');
 select pg_temp.check_result((select count(*)=0 from public.orders),'nonadmin tidak membaca pesanan');
+select pg_temp.expect_error($q$select public.admin_set_site('heroM','https://example.invalid/hero.webp')$q$,'akses admin diperlukan','nonadmin ditolak mengubah tampilan');
 select pg_temp.expect_error($q$select public.admin_delete_all('products')$q$,'akses admin diperlukan','nonadmin ditolak menghapus semua');
 select pg_temp.expect_error($q$insert into public.products(id,n,p) values('forbidden','Forbidden',1)$q$,'row-level security','nonadmin ditolak menulis produk');
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
 select pg_temp.check_result((select count(*)=2 from public.products),'admin membaca produk tersembunyi');
 select pg_temp.check_result((select count(*)=1 from public.orders),'admin membaca pesanan');
 select pg_temp.expect_error($q$select public.admin_delete_all('site')$q$,'target penghapusan tidak dikenal','target hapus dibatasi');
+select pg_temp.check_result(public.admin_set_site('heroM','https://example.invalid/hero.webp')=
+  '{"previous":null,"data":{"heroM":"https://example.invalid/hero.webp"}}'::jsonb,'RPC tampilan membuat konfigurasi pertama');
+select pg_temp.check_result(public.admin_set_site('heroW','https://example.invalid/woman.webp')=
+  '{"previous":null,"data":{"heroM":"https://example.invalid/hero.webp","heroW":"https://example.invalid/woman.webp"}}'::jsonb,'slot baru mempertahankan slot sebelumnya');
+select pg_temp.check_result(public.admin_set_site('heroM','https://example.invalid/new.webp')->'previous'=
+  '"https://example.invalid/hero.webp"'::jsonb,'RPC mengembalikan referensi media sebelumnya');
+select pg_temp.check_result(public.admin_set_site('heroM',null)=
+  '{"previous":"https://example.invalid/new.webp","data":{"heroW":"https://example.invalid/woman.webp"}}'::jsonb,'reset hanya menghapus slot yang diminta');
+select pg_temp.check_result(public.admin_set_site('heroM')=
+  '{"previous":null,"data":{"heroW":"https://example.invalid/woman.webp"}}'::jsonb,'reset slot yang belum ada tetap idempoten');
+select pg_temp.expect_error($q$insert into public.site(id,data) values('bypass','{}')$q$,'row-level security','admin tidak dapat melewati RPC melalui insert langsung');
+select pg_temp.expect_error($q$insert into public.site(id,data) values('config','{}') on conflict(id) do update set data=excluded.data$q$,'row-level security','upsert client lama ditolak');
+update public.site set data='{}'::jsonb where id='config';
+select pg_temp.check_result((select data='{"heroW":"https://example.invalid/woman.webp"}'::jsonb from public.site where id='config'),'update langsung tidak mengubah konfigurasi');
+delete from public.site where id='config';
+select pg_temp.check_result((select count(*)=1 from public.site where id='config'),'delete langsung tidak menghapus konfigurasi');
+select pg_temp.expect_error($q$select public.admin_set_site(null,'https://example.invalid/hero.webp')$q$,'slot tampilan tidak dikenal','slot null ditolak');
+select pg_temp.expect_error($q$select public.admin_set_site('unknown','https://example.invalid/hero.webp')$q$,'slot tampilan tidak dikenal','slot tidak dikenal ditolak');
+select pg_temp.expect_error($q$select public.admin_set_site('video','http://example.invalid/video.mp4')$q$,'URL tampilan','URL HTTP ditolak');
+select pg_temp.expect_error($q$select public.admin_set_site('video','javascript:alert(1)')$q$,'URL tampilan','URL skrip ditolak');
+select pg_temp.expect_error($q$select public.admin_set_site('video','https://example.invalid/white space')$q$,'URL tampilan','URL berisi spasi ditolak');
+select pg_temp.expect_error($q$select public.admin_set_site('video','')$q$,'URL tampilan','URL kosong ditolak');
+select pg_temp.expect_error($q$select public.admin_set_site('video','https:///video.mp4')$q$,'URL tampilan','URL tanpa host ditolak');
+select pg_temp.expect_error($q$select public.admin_set_site('video','https://fixture-user:fixture-password@example.invalid/video.mp4')$q$,'URL tampilan','URL berkredensial fixture ditolak');
+select pg_temp.check_result((select data='{"heroW":"https://example.invalid/woman.webp"}'::jsonb from public.site where id='config'),'validasi gagal tidak mengubah konfigurasi');
+select public.admin_set_site('video','https://example.invalid/video.mp4');
+select pg_temp.check_result(public.admin_set_site('videoM','https://example.invalid/mobile.mp4')->'data'=
+  '{"heroW":"https://example.invalid/woman.webp","video":"https://example.invalid/video.mp4","videoM":"https://example.invalid/mobile.mp4"}'::jsonb,'kedua slot video tersimpan bersama');
 reset role;
+update public.site set data=data||'{"futureKey":{"keep":true}}'::jsonb where id='config';
+set local role authenticated;
+select pg_temp.check_result(public.admin_set_site('heroM','https://example.invalid/again.webp')->'data'->'futureKey'=
+  '{"keep":true}'::jsonb,'patch mempertahankan key lain yang tidak dikenal');
+reset role;
+update public.site set data='[]'::jsonb where id='config';
+set local role authenticated;
+select pg_temp.expect_error($q$select public.admin_set_site('heroM','https://example.invalid/hero.webp')$q$,'konfigurasi tampilan tidak valid','konfigurasi bukan object ditolak');
+select pg_temp.check_result((select data='[]'::jsonb from public.site where id='config'),'konfigurasi tidak valid tidak ditimpa');
+reset role;
+update public.site set data='{"heroW":"https://example.invalid/woman.webp"}'::jsonb where id='config';
+create function pg_temp.refuse_site() returns trigger language plpgsql as $$
+begin raise exception 'site refused';end;
+$$;
+create trigger refuse_site before update on public.site for each row execute function pg_temp.refuse_site();
+set local role authenticated;
+select pg_temp.expect_error($q$select public.admin_set_site('heroM','https://example.invalid/hero.webp')$q$,'site refused','kegagalan update membatalkan patch tampilan');
+select pg_temp.check_result((select data='{"heroW":"https://example.invalid/woman.webp"}'::jsonb from public.site where id='config'),'data tampilan tetap utuh setelah update gagal');
+reset role;
+drop trigger refuse_site on public.site;
 create function pg_temp.refuse_audit() returns trigger language plpgsql as $$
 begin raise exception 'audit refused';end;
 $$;
@@ -90,6 +148,29 @@ drop trigger refuse_audit on public.audit_log;
 set local role authenticated;
 select pg_temp.check_result(public.admin_delete_all('products')=2,'hapus semua mengembalikan jumlah data');
 select pg_temp.check_result((select count(*)=0 from public.products) and (select count(*)=1 from public.audit_log where action='hapus_semua' and target='products'),'penghapusan dan audit berhasil bersama');
+reset role;
+-- Konfigurasi admin khusus membuktikan migrasi tidak mengembalikan email bawaan.
+update auth.users set email='custom-admin@example.invalid' where id='00000000-0000-0000-0000-000000000001';
+create or replace function public.is_admin()
+returns boolean language sql security definer stable as $custom$
+  select exists(select 1 from auth.users where id=auth.uid() and email='custom-admin@example.invalid');
+$custom$;
+create temporary table migration_before as
+  select (select data from public.site where id='config') as site_data,
+    pg_get_functiondef('public.is_admin()'::regprocedure) as admin_definition;
+create policy "admin tampilan" on public.site for all to authenticated using (public.is_admin()) with check (public.is_admin());
+drop function public.admin_set_site(text,text);
+-- Hanya wrapper transaksi luar dilepas agar seluruh fixture tetap di-ROLLBACK.
+${migrationBody}
+select pg_temp.check_result((select site_data=(select data from public.site where id='config') from migration_before),'migrasi mempertahankan konfigurasi yang sudah ada');
+select pg_temp.check_result((select admin_definition=pg_get_functiondef('public.is_admin()'::regprocedure) from migration_before),'migrasi mempertahankan definisi admin khusus');
+select pg_temp.check_result(not exists(select 1 from pg_policies where schemaname='public' and tablename='site' and policyname='admin tampilan'),'migrasi menghapus policy tulis client lama');
+${migrationBody}
+select pg_temp.check_result((select site_data=(select data from public.site where id='config') and admin_definition=pg_get_functiondef('public.is_admin()'::regprocedure) from migration_before),'migrasi ulang mempertahankan konfigurasi dan definisi admin');
+set local role authenticated;
+select pg_temp.check_result(public.admin_set_site('heroM','https://example.invalid/migrated.webp')->'data'=
+  '{"heroM":"https://example.invalid/migrated.webp","heroW":"https://example.invalid/woman.webp"}'::jsonb,'RPC hasil migrasi menerima admin khusus dan mempertahankan slot lama');
+select pg_temp.expect_error($q$insert into public.site(id,data) values('config','{}') on conflict(id) do update set data=excluded.data$q$,'row-level security','migrasi ulang tetap menolak upsert client lama');
 reset role;
 rollback;
 `;

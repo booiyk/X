@@ -1,8 +1,31 @@
 # Verifikasi ulang X — 7 Desember 2026
 
+## Pembaruan Tampilan lintas perangkat
+
+Celah yang tersisa setelah `b6358fe` telah diperbaiki pada source dan SQL lokal. `admin_set_site(p_key,p_value)` memeriksa hak admin, mengunci baris konfigurasi di database, lalu mengubah satu slot. Konfigurasi pertama juga dilindungi dari insert bersamaan. Slot yang diterima adalah `heroM`, `heroW`, `video`, dan `videoM`; nilai harus URL HTTPS, sedangkan `null` mengembalikan slot ke bawaan. Fungsi mengembalikan konfigurasi baru dan referensi slot sebelumnya untuk pembersihan media.
+
+Frontend kini memanggil RPC tersebut. Policy tulis langsung Tampilan dihapus agar client versi lama tidak dapat menimpa hasil transaksi dengan seluruh salinan konfigurasi lama; pembacaan publik tetap tersedia. Respons dari identitas admin yang sudah berganti diabaikan. RPC yang belum terpasang menghasilkan pesan penerapan migrasi, dan konfirmasi tidak lengkap ditolak tanpa mencoba cara simpan lama.
+
+Reproduksi VM dengan dua client yang tidak berbagi Web Locks menghasilkan hanya `heroW` pada source `b6358fe`, sedangkan source baru mempertahankan `heroM` dan `heroW`. Uji database memakai dua koneksi PostgreSQL nyata dan memastikan koneksi kedua benar-benar menunggu PID transaksi pertama sebelum kunci dilepas.
+
+| Pemeriksaan terbaru | Hasil |
+| --- | --- |
+| JavaScript/DOM/backend fixture | **85/85 lulus**, termasuk kegagalan RPC, respons sesi lama, konfirmasi tidak lengkap, reset, serta client independen. |
+| Trigger pesanan PostgreSQL 17.12 | **45/45 lulus**. |
+| Integrasi schema/RLS/RPC/migrasi | **53/53 lulus**; schema dan migrasi dipasang ulang, definisi admin dengan email khusus dipertahankan, serta upsert client lama ditolak. |
+| Konkurensi pesanan PostgreSQL | **5/5 lulus**. |
+| Konkurensi Tampilan PostgreSQL | **6/6 lulus**: konfigurasi pertama, merge slot berbeda, reset, slot sama, rollback baris lama, dan rollback insert pertama. |
+| Chrome native + backend fixture localhost | **5/5 lulus**, termasuk dua profil browser terisolasi dengan respons Tampilan tidak berurutan; tidak ada exception browser yang tidak tertangani. |
+| Migrasi standalone | **2 pemeriksaan tambahan lulus**: file asli dijalankan dua kali melalui transaksi sendiri di atas schema `b6358fe` tanpa mengubah data/definisi admin; schema awal yang belum tersedia ditolak sebelum perubahan. |
+| Statis | Sintaks runner dan `git diff --check` lulus; build/linter tidak dikonfigurasi. |
+
+SHA-256 HTML fixture Chrome terbaru: `5f048ecd98054d178511ded6acc851561f1559564bdec0a0c3a5a0ea236af884`. Semua pengujian menggunakan fixture dan database test terpisah; PostgreSQL hanya memakai socket lokal. Proses Chrome/server/PostgreSQL sendiri telah dihentikan dan direktori sementara sendiri dibersihkan.
+
+**Penerapan yang masih diperlukan:** jalankan [migrasi khusus Tampilan](migrations/20261207_atomic_site_config.sql) pada Supabase setelah verifikasi development/test, lalu muat ulang dashboard. Migrasi ini tidak mengubah fungsi `is_admin()` atau data konfigurasi, sehingga tidak memerlukan penggantian email admin seperti pemasangan schema penuh. Instalasi baru memakai `supabase.sql`. Database production belum diubah; login/unggah/checkout Supabase live belum diuji. Hingga migrasi diterapkan, frontend baru menolak penyimpanan Tampilan dengan pesan pembaruan SQL.
+
 ## Perbaikan tiga temuan tambahan
 
-Pemeriksaan setelah commit `9f5d5fb` membuktikan tiga bug tambahan. Perbaikan berikut telah diuji pada source terbaru:
+Pemeriksaan setelah commit `9f5d5fb` membuktikan tiga bug tambahan. Bagian ini mencatat perbaikan dan pengujian pada commit `b6358fe`, sebelum pembaruan lintas perangkat di atas:
 
 | Temuan | Perbaikan dan bukti |
 | --- | --- |
@@ -10,11 +33,11 @@ Pemeriksaan setelah commit `9f5d5fb` membuktikan tiga bug tambahan. Perbaikan be
 | Tambahan barang/jumlah dari tab lain hilang ketika checkout pertama selesai | Semua mutasi memakai kunci `x_cart` dan membaca penyimpanan terbaru; render tidak menulis state lama. Pengurangan barang beserta penanda UUID disimpan dalam satu nilai, sehingga retry setelah kegagalan tulis/penghapusan pending tidak mengurangi dua kali. Array keranjang versi lama tetap dapat dibaca. |
 | Dua unggahan Tampilan menimpa slot masing-masing | Penyimpanan memakai kunci `x_site_config`, membaca konfigurasi terbaru di dalam kunci, lalu mengubah satu key. Reset juga mempertahankan slot lain dan memakai referensi media terbaru. Kegagalan baca/tulis tidak mengunci operasi berikutnya; pergantian identitas membatalkan operasi yang mengantre. |
 
-**Hasil terbaru: 81/81 tes JavaScript dan 5/5 skenario Chrome nyata lulus.** Lima reproduksi utama dijalankan terhadap source `9f5d5fb` melalui salinan sementara dan semuanya gagal sebagaimana diharapkan; pada source perbaikan seluruh tes lulus. Skenario Chrome menggunakan dua tab yang sudah terbuka, respons checkout tertahan, penambahan barang/jumlah, dua unggahan file bersamaan, satu unggahan ditolak, serta deduplikasi checkout. Tidak ditemukan exception browser yang tidak tertangani. Runner tersimpan di `tests/browser-concurrency.cjs` dan memakai fixture localhost tanpa mengakses kredensial atau layanan production. SHA-256 HTML fixture pada verifikasi: `49fed435e075d948a6d106fdb0ee173125b2c71944a238da036989edef00c0e7`.
+**Hasil pada `b6358fe`: 81/81 tes JavaScript dan 5/5 skenario Chrome nyata lulus.** Lima reproduksi utama dijalankan terhadap source `9f5d5fb` melalui salinan sementara dan semuanya gagal sebagaimana diharapkan; pada source perbaikan seluruh tes lulus. Skenario Chrome menggunakan dua tab yang sudah terbuka, respons checkout tertahan, penambahan barang/jumlah, dua unggahan file bersamaan, satu unggahan ditolak, serta deduplikasi checkout. Tidak ditemukan exception browser yang tidak tertangani. Runner tersimpan di `tests/browser-concurrency.cjs` dan memakai fixture localhost tanpa mengakses kredensial atau layanan production. SHA-256 HTML fixture pada verifikasi: `49fed435e075d948a6d106fdb0ee173125b2c71944a238da036989edef00c0e7`.
 
 Pemeriksaan sintaks kedua runner dan `git diff --check` lulus. Project tidak memiliki build/linter. SQL tidak diubah dalam perbaikan ini; pengujian PostgreSQL yang dicatat di bagian berikut merupakan hasil putaran sebelumnya dan tidak dijalankan ulang. Semua proses/profil browser dan fixture sementara yang dibuat untuk pengujian telah dihentikan/dibersihkan.
 
-**Batas:** Web Locks mengoordinasikan tab pada origin dan profil browser yang sama. Penyimpanan Tampilan serentak dari profil/perangkat berbeda belum memiliki merge atomik di server. Login admin, unggahan, serta checkout pada Supabase production tidak diuji atau diubah dalam putaran ini. Catatan kebutuhan penerapan SQL pada putaran sebelumnya tetap berlaku.
+**Batas pada `b6358fe`:** Web Locks hanya mengoordinasikan tab pada origin dan profil browser yang sama. Keterbatasan Tampilan lintas perangkat ini ditangani oleh RPC/migrasi di bagian terbaru di atas. Login admin, unggahan, serta checkout pada Supabase production tidak diuji atau diubah dalam putaran tersebut. Catatan kebutuhan penerapan SQL pada putaran sebelumnya tetap berlaku.
 
 **Hasil verifikasi awal:** pengujian yang sudah ada lulus, tetapi pemeriksaan skenario tambahan membuktikan empat masalah berikut. Bagian reproduksi di bawah mencatat versi sebelum perbaikan.
 

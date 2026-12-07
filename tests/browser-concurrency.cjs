@@ -81,7 +81,7 @@ function fixtureHTML(){
   return original.replace(/<script\b[^>]*\bsrc=[^>]*>[\s\S]*?<\/script>/gi,'').replace(match[0],'<script>'+fixtureScript()+script+'</script>');
 }
 
-function newState(){return {orders:new Map(),orderCalls:[],config:{},configWrites:[],uploads:[],failUploadSuffix:null,waitingOrders:[],holdOrders:false};}
+function newState(){return {orders:new Map(),orderCalls:[],config:{},configWrites:[],uploads:[],failUploadSuffix:null,waitingOrders:[],holdOrders:false,waitingConfig:[],holdFirstConfig:false,directConfigWrites:0};}
 
 async function main(){
   assert.equal(typeof WebSocket,'function','Use Node.js with native WebSocket (Node 24 recommended)');
@@ -102,9 +102,14 @@ async function main(){
           if(prior&&JSON.stringify(prior)!==JSON.stringify(order))result={data:null,error:{code:'P0001',message:'request reused'}};
           else{state.orders.set(id,order);result.data={no:order.no};}
           if(state.holdOrders)await new Promise(resolve=>state.waitingOrders.push(resolve));
+        }else if(query.rpc==='admin_set_site'){
+          const {p_key:key,p_value:value}=query.args,previous=state.config[key]??null;
+          if(value===null)delete state.config[key];else state.config[key]=value;
+          result.data={previous,data:{...state.config}};state.configWrites.push({...state.config});
+          if(state.holdFirstConfig&&state.configWrites.length===1)await new Promise(resolve=>state.waitingConfig.push(resolve));
         }else if(query.upload){state.uploads.push(query.upload);if(state.failUploadSuffix&&query.upload.endsWith(state.failUploadSuffix))result.error={message:'Fixture upload refused'};}
         else if(query.table==='products')result.data=products;
-        else if(query.table==='site'&&query.action==='upsert'){state.config={...query.value.data};state.configWrites.push({...state.config});}
+        else if(query.table==='site'&&query.action!=='select'){++state.directConfigWrites;result.error={message:'Direct config writes refused'};}
         else if(query.table==='site')result.data=query.single?{id:'config',data:{...state.config}}:[{id:'config',data:{...state.config}}];
         else result.data=[];
         if(query.exact)result.count=result.data.length;
@@ -155,7 +160,7 @@ async function main(){
     async function scenario(label,run){
       state=newState();const {browserContextId}=await browser.send('Target.createBrowserContext');
       try{await run(browserContextId);console.log('PASS '+label);}
-      finally{state.holdOrders=false;for(const resume of state.waitingOrders.splice(0))resume();await browser.send('Target.disposeBrowserContext',{browserContextId});}
+      finally{state.holdOrders=false;for(const resume of [...state.waitingOrders.splice(0),...state.waitingConfig.splice(0)])resume();await browser.send('Target.disposeBrowserContext',{browserContextId});}
     }
     async function preparePayment(tab,items){
       await tab.app(`(async()=>{await updateCart(()=>${JSON.stringify(items)});info=${JSON.stringify(customer)};ship=25000;step=3;location.hash='#/checkout';route(true)})()`);
@@ -197,14 +202,25 @@ async function main(){
       assert.deepEqual(cart.slice().sort((a,b)=>a.id.localeCompare(b.id)),[{id:'live',z:'M',q:1},{id:'next',z:'M',q:2}]);
       assert.equal(state.orderCalls[0].p_order.items[0].q,1);assert.equal(state.orders.size,1);
     });
-    await scenario('concurrent Appearance uploads retain both different slots',async contextId=>{
-      const first=await page(contextId),other=await page(contextId);
-      for(const tab of [first,other])await appearance(tab);
-      await Promise.all([uploadAppearance(first,'video','desktop.mp4'),uploadAppearance(other,'videoM','mobile.mp4')]);
-      await until(()=>state.configWrites.length===2,'both Appearance saves');
-      assert.match(state.config.video,/desktop\.mp4$/);assert.match(state.config.videoM,/mobile\.mp4$/);
-      assert.equal(state.uploads.length,2);
-      assert.ok(Object.hasOwn(state.configWrites[1],'video')&&Object.hasOwn(state.configWrites[1],'videoM'));
+    await scenario('independent browser profiles preserve concurrent Appearance slots with out-of-order replies',async contextId=>{
+      const {browserContextId:independent}=await browser.send('Target.createBrowserContext');
+      try{
+        const first=await page(contextId),other=await page(independent);
+        for(const tab of [first,other])await appearance(tab);
+        state.holdFirstConfig=true;
+        await uploadAppearance(first,'video','desktop.mp4');
+        await until(()=>state.waitingConfig.length===1,'first Appearance response held');
+        await uploadAppearance(other,'videoM','mobile.mp4');
+        await until(()=>state.configWrites.length===2,'both Appearance saves');
+        for(const resume of state.waitingConfig.splice(0))resume();
+        await until(async()=>await first.app('!!CFG.video&&!!CFG.videoM')&&await other.app('!!CFG.video&&!!CFG.videoM'),'both independent profiles show saved slots');
+        assert.match(state.config.video,/desktop\.mp4$/);assert.match(state.config.videoM,/mobile\.mp4$/);
+        assert.equal(state.uploads.length,2);assert.equal(state.directConfigWrites,0);
+        assert.ok(Object.hasOwn(state.configWrites[1],'video')&&Object.hasOwn(state.configWrites[1],'videoM'));
+      }finally{
+        for(const resume of state.waitingConfig.splice(0))resume();
+        await browser.send('Target.disposeBrowserContext',{browserContextId:independent});
+      }
     });
     await scenario('one refused Appearance upload leaves the other successful slot intact',async contextId=>{
       const first=await page(contextId),other=await page(contextId);
@@ -232,7 +248,7 @@ async function main(){
     console.log('5 browser concurrency scenarios passed; external requests blocked; no production services used.');
     console.log('Fixture HTML SHA-256: '+createHash('sha256').update(applicationHTML).digest('hex'));
   }finally{
-    if(state){state.holdOrders=false;for(const resume of state.waitingOrders.splice(0))resume();}
+    if(state){state.holdOrders=false;for(const resume of [...state.waitingOrders.splice(0),...state.waitingConfig.splice(0)])resume();}
     if(browser){await browser.send('Browser.close').catch(()=>{});browser.socket.close();}
     if(child&&!childExited){child.kill('SIGTERM');await Promise.race([new Promise(resolve=>child.once('exit',resolve)),delay(3000)]);if(!childExited){child.kill('SIGKILL');await new Promise(resolve=>child.once('exit',resolve));}}
     server.closeAllConnections();await new Promise(resolve=>server.close(resolve));

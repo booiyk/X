@@ -70,7 +70,7 @@ function boot({sdk=true,configured=true,missingConfig=false,clientError=false,st
       };
       return builder;
     },
-    rpc(name,args){return dispatch(name==='place_order'?{rpc:name,table:'orders',action:'insert',value:args.p_order,requestId:args.p_request_id}:{rpc:name,table:args.p_table,action:'delete'});},
+    rpc(name,args){return dispatch(name==='place_order'?{rpc:name,table:'orders',action:'insert',value:args.p_order,requestId:args.p_request_id}:name==='admin_set_site'?{rpc:name,table:'site',action:'patch',key:args.p_key,value:args.p_value}:{rpc:name,table:args.p_table,action:'delete'});},
     auth:{getSession:()=>new Promise(()=>{}),onAuthStateChange(){},signOut:async()=>({error:null})},
     storage:{from:()=>({
       remove:paths=>{calls.push({action:'removeMedia',paths:Array.from(paths)});return Promise.resolve({error:null});},
@@ -760,26 +760,31 @@ test('retry after a pending-key removal failure never subtracts the order twice'
   assert.equal(reloaded.evaluate('step'),4);
 });
 
-for(const acrossTabs of [false,true])test(`parallel appearance uploads preserve both slots (two tabs: ${acrossTabs})`,async()=>{
-  let config={},writes=0;const locks=lockManager(),gate=deferred();
+for(const separateClients of [false,true])test(`parallel appearance uploads preserve both slots (separate clients: ${separateClients})`,async()=>{
+  let config={},writes=0;const gate=deferred();
   const request=q=>{
-    if(q.table==='site'&&q.action==='upsert'){config=structuredClone(q.value.data);return ++writes===1?gate.promise:{error:null}}
+    if(q.rpc==='admin_set_site'){
+      const previous=config[q.key]??null;config[q.key]=q.value;
+      const result={data:{previous,data:structuredClone(config)},error:null};
+      return ++writes===1?gate.promise.then(()=>result):result;
+    }
     return {data:q.table==='site'?{data:structuredClone(config)}:q.table==='products'?[product]:[],error:null};
   };
-  const a=boot({locks,request}),b=acrossTabs?boot({locks,request}):a;
+  const a=boot({request}),b=separateClients?boot({request}):a;
   a.evaluate("CAN=true;AT='tampilan'");b.evaluate("CAN=true;AT='tampilan'");
   const input=(app,key)=>Object.assign(new app.Element(),{dataset:{cfg:key},files:[{name:key+'.webp',type:'image/webp',size:1}]});
   const first=a.elements.get('#admin').emit('change',input(a,'heroM'));await waitFor(()=>writes===1);
   const second=b.elements.get('#admin').emit('change',input(b,'heroW'));
-  gate.resolve({error:null});await Promise.all([first,second]);
+  gate.resolve();await Promise.all([first,second]);
   assert.deepEqual(Object.keys(config).sort(),['heroM','heroW']);
   assert.deepEqual(Object.keys(JSON.parse(b.evaluate('JSON.stringify(CFG)'))).sort(),['heroM','heroW']);
+  assert.equal([...a.calls,...(b===a?[]:b.calls)].some(q=>q.table==='site'&&q.action==='upsert'),false);
 });
 
 test('resetting one appearance slot preserves a newer slot from another tab',async()=>{
   let config={heroM:media,heroW:media.replace('photo','new')};
   const app=boot({request:q=>{
-    if(q.table==='site'&&q.action==='upsert'){config=structuredClone(q.value.data);return {error:null}}
+    if(q.rpc==='admin_set_site'){const previous=config[q.key];delete config[q.key];return {data:{previous,data:structuredClone(config)},error:null}}
     return {data:q.table==='site'?(q.exact?[{data:config}]:{data:structuredClone(config)}):[],error:null};
   }});
   app.evaluate(`CAN=true;CFG={heroM:${JSON.stringify(media)}}`);
@@ -788,33 +793,52 @@ test('resetting one appearance slot preserves a newer slot from another tab',asy
   assert.deepEqual(config,{heroW:media.replace('photo','new')});
 });
 
-for(const stage of ['select','upsert'])test(`a failed appearance ${stage} releases its lock for the next save`,async()=>{
+for(const applied of [false,true])test(`a failed appearance RPC does not prevent a later slot save (applied: ${applied})`,async()=>{
   let config={},failed=false;
   const app=boot({request:q=>{
-    if(q.table==='site'&&q.action===stage&&!failed){failed=true;return {data:null,error:new Error('offline')}}
-    if(q.table==='site'&&q.action==='upsert'){config=structuredClone(q.value.data);return {error:null}}
+    if(q.rpc==='admin_set_site'){
+      const previous=config[q.key]??null;
+      if(!failed){failed=true;if(applied)config[q.key]=q.value;return {data:null,error:new Error('offline')}}
+      config[q.key]=q.value;return {data:{previous,data:structuredClone(config)},error:null};
+    }
     return {data:q.table==='site'?{data:structuredClone(config)}:[],error:null};
   }});
   app.evaluate('CAN=true');
   await assert.rejects(app.evaluate(`setCfg('heroM',${JSON.stringify(media)})`),/offline/);
   await app.evaluate(`setCfg('heroW',${JSON.stringify(media)})`);
-  assert.deepEqual(config,{heroW:media});
+  assert.deepEqual(config,applied?{heroM:media,heroW:media}:{heroW:media});
 });
 
-test('appearance saves without browser locks fail before reading or writing',async()=>{
-  const app=boot({locks:null});
-  await assert.rejects(app.evaluate(`setCfg('heroM',${JSON.stringify(media)})`),/browser terbaru/);
-  assert.equal(app.calls.length,0);
-});
-
-test('a queued appearance operation cannot run after switching identities',async()=>{
-  const locks=lockManager(),gate=deferred();let held=false;
-  const holder=locks.request('x_site_config',async()=>{held=true;await gate.promise});await waitFor(()=>held);
-  const app=boot({locks});app.evaluate("CAN=true;sessionUid='admin-A';adminOwner='admin-A'");
-  const pending=app.evaluate(`setCfg('heroM',${JSON.stringify(media)})`);
-  app.evaluate("setSession({user:{id:'admin-B'}})");
-  gate.resolve();await holder;assert.equal(await pending,null);
+test('appearance uses the atomic RPC even without browser locks',async()=>{
+  const app=boot({locks:null,request:q=>({data:q.rpc==='admin_set_site'?{previous:null,data:{heroM:media}}:[],error:null})});
+  await app.evaluate(`setCfg('heroM',${JSON.stringify(media)})`);
+  const patch=app.calls.find(q=>q.rpc==='admin_set_site');
+  assert.equal(patch.key,'heroM');assert.equal(patch.value,media);
   assert.equal(app.calls.some(q=>q.action==='upsert'),false);
+});
+
+test('an appearance response after switching identities cannot refresh or clean up media',async()=>{
+  const gate=deferred();let saving=false;
+  const app=boot({request:q=>{if(q.rpc==='admin_set_site'){saving=true;return gate.promise}return {data:[],error:null}}});
+  app.evaluate("CAN=true;sessionUid='admin-A';adminOwner='admin-A'");
+  const pending=app.evaluate(`setCfg('heroM',${JSON.stringify(media)})`);
+  await waitFor(()=>saving);
+  app.evaluate("setSession({user:{id:'admin-B'}})");
+  await new Promise(r=>setImmediate(r));const reads=app.calls.length;
+  gate.resolve({data:{previous:media,data:{heroM:media}},error:null});assert.equal(await pending,null);
+  assert.equal(app.calls.length,reads);assert.equal(app.calls.some(q=>q.action==='removeMedia'),false);
+});
+
+test('missing appearance RPC requests SQL update without falling back to a full overwrite',async()=>{
+  const app=boot({request:()=>({data:null,error:{code:'PGRST202',message:'Missing RPC'}})});
+  await assert.rejects(app.evaluate(`setCfg('heroM',${JSON.stringify(media)})`),/Terapkan migrasi SQL Tampilan terbaru/);
+  assert.equal(app.calls.length,1);assert.equal(app.calls[0].rpc,'admin_set_site');
+});
+
+for(const reply of [null,{}, {previous:null,data:[]}])test(`incomplete appearance confirmation fails closed (${JSON.stringify(reply)})`,async()=>{
+  const app=boot({request:()=>({data:reply,error:null})});
+  await assert.rejects(app.evaluate(`setCfg('heroM',${JSON.stringify(media)})`),/Konfirmasi penyimpanan Tampilan tidak valid/);
+  assert.equal(app.calls.length,1);
 });
 
 for(const different of ['address','shipping','price'])test(`a receipt cannot confirm a concurrent checkout with different ${different}`,async()=>{
