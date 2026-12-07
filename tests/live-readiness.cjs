@@ -102,7 +102,7 @@ async function main(){
   }finally{
     if(browser){await browser.send('Browser.close').catch(()=>{});browser.socket.close();}
     if(child&&!childExited){child.kill('SIGTERM');await Promise.race([new Promise(resolve=>child.once('exit',resolve)),delay(3000)]);if(!childExited){child.kill('SIGKILL');await new Promise(resolve=>child.once('exit',resolve));}}
-    rmSync(temporary,{recursive:true,force:true});
+    rmSync(temporary,{recursive:true,force:true,maxRetries:10,retryDelay:100});
     console.log('Own temporary Chrome profile and process cleaned up; no production writes executed.');
   }
 }
