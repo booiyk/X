@@ -1,6 +1,30 @@
 # Verifikasi ulang X — 7 Desember 2026
 
-## Penyelesaian pembersihan media dan kesiapan migrasi
+## Konflik editor, katalog bertahap, dan pembatalan unggahan
+
+Tiga reproduksi tambahan telah diperbaiki. Editor produk/arsip memakai token UUID `revision` dari database dan melakukan update dengan syarat ID serta revisi masih cocok. Draft lama ditolak tanpa menimpa perubahan terbaru; produk yang dihapus tidak dibuat ulang oleh penyimpanan draft, dan token tetap berbeda jika ID tersebut dipakai kembali. Produk baru memakai insert dan ID UUID. Trigger mengganti revisi pada setiap penulisan, termasuk upsert versi lama; seluruh tab admin perlu dimuat ulang agar melakukan pemeriksaan revisi sebelum menyimpan.
+
+Produk dan arsip kini dimuat per halaman dengan urutan stabil dan jumlah total yang diperiksa. Respons tanpa jumlah lengkap, perubahan total, halaman kosong sebelum selesai, ID berulang, atau kegagalan halaman lanjutan menghasilkan status gagal. Keranjang tidak dihapus otomatis karena produk tidak ditemukan dalam respons; drawer menyediakan tombol Hapus untuk barang tersebut, dan verifikasi checkout dibatasi pada ID yang dipesan.
+
+Unggahan baru dicatat pada draft asal, termasuk unggahan yang telah dikeluarkan dari galeri. Batal/pergantian tab/editor membersihkan hanya unggahan tersebut melalui klaim server. Penyimpanan yang sedang berlangsung ditunggu sebelum pembersihan, foto asli/bersama dilindungi, dan respons cleanup terlambat tidak membuka kembali editor yang sudah diganti oleh aksi berikutnya. Kegagalan cleanup menghasilkan pemberitahuan.
+
+| Pemeriksaan terbaru | Hasil aktual |
+| --- | --- |
+| JavaScript/DOM/backend fixture | **145/145 lulus**: 135 storefront dan 10 draft/keranjang. Termasuk konflik produk/arsip, insert baru, tab lama, penghapusan record, pagination bertahap/gagal, pembatalan unggahan, dan perpindahan editor saat cleanup tertahan. |
+| Chrome native + backend fixture localhost | **11/11 lulus**, termasuk dua editor nyata: harga baru tetap utuh dan draft kedua yang berkonflik tetap ditampilkan. |
+| Trigger pesanan PostgreSQL 17.12 | **45/45 lulus**. |
+| Integrasi schema/RLS/RPC/migrasi | **78/78 lulus**, termasuk **56 status metadata benar**, token server, draft kedaluwarsa, penggunaan ulang ID, serta migrasi ulang yang mempertahankan admin/data. |
+| Konkurensi revisi PostgreSQL | **4/4 lulus**: produk/arsip, masing-masing commit dan rollback. Koneksi kedua terbukti menunggu PID transaksi pertama dan memeriksa kembali revisi sesudah menunggu. |
+| Konkurensi pesanan/Tampilan PostgreSQL | **5/5** dan **6/6 lulus**. |
+| Pembersihan media PostgreSQL | **47/47 lulus**, termasuk pemeriksaan ulang seluruh kolom produk saat migrasi media diterapkan dua kali. |
+| Migrasi revisi standalone | File asli dipasang dua kali pada tabel lama maupun schema commit awal; data, admin kustom, policy/RLS, serta token yang sudah terpasang dipertahankan. Schema belum tersedia dan kolom kustom yang tidak kompatibel ditolak tanpa perubahan parsial. Pemeriksaan kesiapan asli memberi **56 status benar** pada schema lengkap dan **56 status salah** pada database kosong tanpa error. |
+| Statis | Sintaks runner dan `git diff --check` lulus; build/linter tidak dikonfigurasi. |
+
+SHA-256 HTML fixture Chrome pada putaran ini: `0a65705dda0a49631890ed6fe90315990e44f36886438559cf1551507324a709`. Tidak ada exception browser yang tidak tertangani. Seluruh proses Chrome/server localhost/PostgreSQL serta direktori sementara yang dibuat untuk pengujian telah dihentikan/dibersihkan.
+
+**Penerapan:** tambahkan [migrasi revisi editor](migrations/20261207_record_revisions.sql) pada urutan di README, jalankan pemeriksaan kesiapan terbaru, lalu muat ulang semua tab admin. Frontend menolak penyimpanan tanpa revisi/migrasi yang sesuai. Migrasi tidak dijalankan pada Supabase live; login dan operasi tulis live belum diverifikasi. Seluruh pengujian tulis memakai fixture lokal, tanpa membuat project Supabase baru. Unggahan dapat tetap tersimpan jika sesi berakhir, tab ditutup, atau klaim/penghapusan gagal; hasil tersebut tidak dihitung sebagai pembersihan berhasil.
+
+## Riwayat: penyelesaian pembersihan media dan kesiapan migrasi
 
 Pembersihan media sekarang meminta klaim dari `admin_claim_media_cleanup` sebelum memanggil Storage. Pemeriksaan referensi dan penulisan produk/arsip/Tampilan memakai kunci transaksi yang sama. Klaim permanen mencegah editor lama mengembalikan URL atau Storage memakai kembali nama yang sudah dijadwalkan untuk dihapus. Referensi produk tersembunyi, seluruh array foto arsip, konfigurasi bersarang, alias signed/render/percent/protocol-relative, serta tiga media bawaan ikut diperiksa. Frontend memakai nama unggahan UUID dan memerlukan konfirmasi setiap nama yang dihapus; kegagalan RPC/Storage menghasilkan pemberitahuan. Penghapusan produk dan penggantian hero/video tetap disimpan dahulu sebelum file sebelumnya dibersihkan.
 

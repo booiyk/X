@@ -21,6 +21,12 @@ function buildSQL(){
   assert.equal(migrationGuard,schemaGuard,'Guard migrasi harus identik dengan skema');
   const orderMigrationBody=orderMigration.match(/(?:^|\n)begin;\n([\s\S]*)\ncommit;\s*$/i)?.[1];
   assert.ok(orderMigrationBody,'Migrasi pesanan dibungkus BEGIN/COMMIT');
+  const revisionMigration=readFileSync(join(__dirname,'..','migrations','20261207_record_revisions.sql'),'utf8');
+  const revisionBlock=/-- ===== Revisi editor atomik =====[\s\S]*?-- ===== Akhir revisi editor atomik =====/;
+  assert.ok(schema.match(revisionBlock)&&revisionMigration.match(revisionBlock),'Blok revisi tersedia pada schema dan migrasi');
+  assert.equal(revisionMigration.match(revisionBlock)[0],schema.match(revisionBlock)[0],'Revisi migrasi identik dengan schema');
+  const revisionMigrationBody=revisionMigration.match(/(?:^|\n)begin;\n([\s\S]*)\ncommit;\s*$/i)?.[1];
+  assert.ok(revisionMigrationBody,'Migrasi revisi dibungkus BEGIN/COMMIT');
   const legacyGuard=schemaGuard.replace("  perform pg_advisory_xact_lock(hashtextextended('public.orders:minute-limit',0));\n",'');
   assert.notEqual(legacyGuard,schemaGuard,'Fixture lama menghilangkan kunci batas pesanan');
   const readiness=readFileSync(join(__dirname,'..','migrations','20261207_verify_readiness.sql'),'utf8');
@@ -28,7 +34,7 @@ function buildSQL(){
   const readinessQuery=readiness.match(/with expected_functions\([\s\S]*?select check_name,ready from checks order by check_name;/)?.[0];
   assert.ok(readinessQuery,'Query kesiapan tersedia tanpa wrapper transaksi');
   const hashes=[...readiness.matchAll(/\('public\.([a-z_]+)\([^']*\)','([a-f0-9]{32})',/g)];
-  assert.equal(hashes.length,10,'Kesiapan memeriksa seluruh fungsi aplikasi dan media');
+  assert.equal(hashes.length,11,'Kesiapan memeriksa seluruh fungsi aplikasi dan media');
   for(const [,name,hash] of hashes){
     const body=schema.match(new RegExp('create or replace function public\\.'+name+'\\([\\s\\S]*?\\nas \\$\\$([\\s\\S]*?)\\$\\$;','i'))?.[1];
     assert.ok(body,'Fungsi kesiapan tersedia pada skema: '+name);
@@ -87,7 +93,7 @@ end $$;
 set local search_path = pg_catalog;
 create temporary table test_readiness as ${readinessQuery}
 set local search_path = public;
-select pg_temp.check_result((select count(*)=49 and bool_and(ready) from test_readiness),'49 pemeriksaan metadata menyatakan skema terbaru siap');
+select pg_temp.check_result((select count(*)=56 and bool_and(ready) from test_readiness),'56 pemeriksaan metadata menyatakan skema terbaru siap');
 set local role anon;
 select pg_temp.check_result((select count(*)=1 from public.products),'anon hanya membaca produk publik');
 select pg_temp.check_result((select public.place_order('10000000-0000-0000-0000-000000000001',payload) = jsonb_build_object('no','TEST-RPC') from test_payload),'RPC hanya mengembalikan nomor');
@@ -224,6 +230,80 @@ select pg_temp.check_result((select site_data=(select data from public.site wher
 ${orderMigrationBody}
 select pg_temp.check_result((select b.guard_oid=p.oid and b.guard_owner=p.proowner and b.guard_acl is not distinct from p.proacl and b.site_data=(select data from public.site where id='config') and b.admin_definition=pg_get_functiondef('public.is_admin()'::regprocedure) from order_migration_before b,pg_proc p where p.oid='public.orders_insert_guard()'::regprocedure),'migrasi pesanan ulang mempertahankan hak, pemilik, konfigurasi, dan admin khusus');
 select pg_temp.check_result((select b.trigger_definition=pg_get_triggerdef(t.oid) from order_migration_before b,pg_trigger t where t.tgrelid='public.orders'::regclass and t.tgname='orders_insert_guard'),'migrasi pesanan ulang mempertahankan trigger yang terpasang');
+-- Semua baris berikut milik fixture ini; token UUID membedakan rekaman yang dibuat ulang.
+insert into public.products(id,n,p,revision) values('revision-product','Revision fixture',100000,'11111111-1111-4111-8111-111111111111');
+insert into public.archive(id,n,p,season,revision) values('revision-archive','Revision archive fixture',100000,'pria:rtw','11111111-1111-4111-8111-111111111111');
+create temporary table record_tokens as select
+  (select revision from public.products where id='revision-product') as product_revision,
+  (select revision from public.archive where id='revision-archive') as archive_revision;
+grant select on record_tokens to anon,authenticated;
+select pg_temp.check_result((select product_revision<>'11111111-1111-4111-8111-111111111111'::uuid from record_tokens),'insert produk memakai token server');
+select pg_temp.check_result((select archive_revision<>'11111111-1111-4111-8111-111111111111'::uuid from record_tokens),'insert arsip memakai token server');
+set local role authenticated;
+with changed as (
+  update public.products set p=150000,revision='11111111-1111-4111-8111-111111111111'
+  where id='revision-product' and revision=(select product_revision from record_tokens) returning revision
+)
+select pg_temp.check_result((select count(*)=1 and bool_and(revision<>(select product_revision from record_tokens)
+  and revision<>'11111111-1111-4111-8111-111111111111'::uuid) from changed),'update produk dengan token cocok memberi token baru');
+with changed as (
+  update public.products set hidden=true,p=100000 where id='revision-product'
+    and revision=(select product_revision from record_tokens) returning id
+)
+select pg_temp.check_result((select count(*)=0 from changed),'draft produk lama tidak menimpa perubahan terbaru');
+select pg_temp.check_result((select p=150000 and not hidden from public.products where id='revision-product'),'harga terbaru tetap utuh setelah draft lama ditolak');
+reset role;
+create temporary table updated_record_tokens as select revision from public.products where id='revision-product';
+set local role authenticated;
+insert into public.products(id,n,p,revision) values('revision-product','Legacy writer',160000,'11111111-1111-4111-8111-111111111111')
+on conflict(id) do update set p=excluded.p,revision=excluded.revision;
+reset role;
+select pg_temp.check_result((select p=160000 and revision<>(select revision from updated_record_tokens)
+  and revision<>'11111111-1111-4111-8111-111111111111'::uuid from public.products where id='revision-product'),'upsert client lama mengganti token dan mengabaikan token kiriman');
+set local role authenticated;
+with changed as (
+  update public.archive set p=150000 where id='revision-archive'
+    and revision=(select archive_revision from record_tokens) returning revision
+)
+select pg_temp.check_result((select count(*)=1 and bool_and(revision<>(select archive_revision from record_tokens)) from changed),'update arsip dengan token cocok memberi token baru');
+with changed as (
+  update public.archive set n='Stale archive',p=100000 where id='revision-archive'
+    and revision=(select archive_revision from record_tokens) returning id
+)
+select pg_temp.check_result((select count(*)=0 from changed),'draft arsip lama ditolak');
+delete from public.products where id='revision-product';
+with changed as (
+  update public.products set n='Deleted draft' where id='revision-product'
+    and revision=(select product_revision from record_tokens) returning id
+)
+select pg_temp.check_result((select count(*)=0 from changed),'simpan draft tidak membuat kembali produk yang sudah dihapus');
+insert into public.products(id,n,p) values('revision-product','Recreated fixture',200000);
+select pg_temp.check_result((select revision<>(select product_revision from record_tokens) from public.products where id='revision-product'),'produk dengan ID yang dipakai ulang mendapat token berbeda');
+with changed as (
+  update public.products set n='Stale recreated draft',p=100000 where id='revision-product'
+    and revision=(select product_revision from record_tokens) returning id
+)
+select pg_temp.check_result((select count(*)=0 from changed),'draft lama tidak menimpa produk dengan ID yang dibuat ulang');
+select pg_temp.expect_error($q$insert into public.products(id,n,p) values('revision-product','Duplicate fixture',100000)$q$,'duplicate key','insert produk baru tidak menimpa ID yang sudah ada');
+select pg_temp.expect_error($q$select public.admin_record_revision()$q$,'permission denied','authenticated tidak memanggil helper revisi langsung');
+reset role;
+set local role anon;
+select pg_temp.expect_error($q$select public.admin_record_revision()$q$,'permission denied','anon tidak memanggil helper revisi langsung');
+reset role;
+create temporary table revision_migration_before as select
+  pg_get_functiondef('public.is_admin()'::regprocedure) as admin_definition,
+  (select jsonb_agg(to_jsonb(pr) order by id) from public.products pr) as product_rows,
+  (select jsonb_agg(to_jsonb(a) order by id) from public.archive a) as archive_rows;
+${revisionMigrationBody}
+${revisionMigrationBody}
+select pg_temp.check_result((select admin_definition=pg_get_functiondef('public.is_admin()'::regprocedure)
+  and product_rows=(select jsonb_agg(to_jsonb(pr) order by id) from public.products pr)
+  and archive_rows=(select jsonb_agg(to_jsonb(a) order by id) from public.archive a)
+  from revision_migration_before),'migrasi revisi dua kali mempertahankan data token dan definisi admin khusus');
+set local search_path = pg_catalog;
+create temporary table revision_readiness as ${readinessQuery}
+set local search_path = public;
+select pg_temp.check_result((select count(*)=56 and bool_and(ready) from revision_readiness),'56 pemeriksaan metadata siap setelah migrasi revisi ulang');
 rollback;
 `;
 }

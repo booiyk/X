@@ -185,9 +185,9 @@ async function main(){
     sql(`update auth.users set email='custom-admin@example.invalid' where id=${literal(adminId)};
       create or replace function public.is_admin() returns boolean language sql security definer stable as $custom$
       select exists(select 1 from auth.users where id=auth.uid() and email='custom-admin@example.invalid');$custom$;`);
-    const before=sql("select jsonb_build_object('admin',pg_get_functiondef('public.is_admin()'::regprocedure),'site',(select jsonb_agg(to_jsonb(s) order by id) from public.site s),'products',(select jsonb_agg(to_jsonb(p) order by id) from public.products p),'claims',(select jsonb_agg(to_jsonb(c) order by path) from public.media_cleanup_claims c));");
+    const before=sql("select jsonb_build_object('admin',pg_get_functiondef('public.is_admin()'::regprocedure),'site',(select jsonb_agg(to_jsonb(s) order by id) from public.site s),'products',(select jsonb_agg(to_jsonb(pr) order by id) from public.products pr),'claims',(select jsonb_agg(to_jsonb(c) order by path) from public.media_cleanup_claims c));");
     sql(migration);sql(migration);
-    assert.equal(sql("select jsonb_build_object('admin',pg_get_functiondef('public.is_admin()'::regprocedure),'site',(select jsonb_agg(to_jsonb(s) order by id) from public.site s),'products',(select jsonb_agg(to_jsonb(p) order by id) from public.products p),'claims',(select jsonb_agg(to_jsonb(c) order by path) from public.media_cleanup_claims c));"),before);
+    assert.equal(sql("select jsonb_build_object('admin',pg_get_functiondef('public.is_admin()'::regprocedure),'site',(select jsonb_agg(to_jsonb(s) order by id) from public.site s),'products',(select jsonb_agg(to_jsonb(pr) order by id) from public.products pr),'claims',(select jsonb_agg(to_jsonb(c) order by path) from public.media_cleanup_claims c));"),before);
     assert.equal(claim(['rename-target.webp']).claimed[0],'rename-target.webp');
   });
 

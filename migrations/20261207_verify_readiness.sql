@@ -11,6 +11,7 @@ with expected_functions(signature,body_hash,definer,volatility,return_type,retur
   ('public.admin_set_site(text,text)','24bf52e8e39dce2ca6f5e74d62413f43',true,'v','jsonb',false),
   ('public.place_order(uuid,jsonb)','d2f107ce381166b4045976f56fe30283',true,'v','jsonb',false),
   ('public.admin_delete_all(text)','b39e9549bcaf1f0947d4908d37877447',true,'v','bigint',false),
+  ('public.admin_record_revision()','65b06b6ea312a3fcaf8b720ae57dbf1a',true,'v','trigger',false),
   ('public.media_url_path(text)','5c767f66c08e041e575e61b9772d4e48',false,'i','text',false),
   ('public.media_reference_paths(text,jsonb)','0412cec8e0f68a5ee1951858c6aa29f9',false,'i','text',true),
   ('public.media_reference_lock()','852fd00de0f60cd483233c37ae457ad0',true,'v','trigger',false),
@@ -30,9 +31,21 @@ with expected_functions(signature,body_hash,definer,volatility,return_type,retur
 ), table_checks as (
   select 'rls:' || e.table_name as check_name,coalesce(c.relrowsecurity,false) as ready
   from expected_tables e left join pg_class c on c.oid=to_regclass(e.table_name)
+), expected_columns(table_name,column_name) as (
+  values ('public.products','revision'),('public.archive','revision')
+), column_checks as (
+  select 'column:' || e.table_name || '.' || e.column_name as check_name,
+    coalesce(a.atttypid=to_regtype('uuid') and a.attnotnull
+      and a.attidentity='' and a.attgenerated=''
+      and pg_get_expr(d.adbin,d.adrelid)='gen_random_uuid()',false) as ready
+  from expected_columns e left join pg_attribute a
+    on a.attrelid=to_regclass(e.table_name) and a.attname=e.column_name and not a.attisdropped
+  left join pg_attrdef d on d.adrelid=a.attrelid and d.adnum=a.attnum
 ), expected_triggers(table_name,trigger_name,function_name,trigger_type) as (
   values
     ('public.orders','orders_insert_guard','public.orders_insert_guard()',7),
+    ('public.products','admin_record_revision','public.admin_record_revision()',23),
+    ('public.archive','admin_record_revision','public.admin_record_revision()',23),
     ('public.products','media_reference_lock','public.media_reference_lock()',30),
     ('public.products','media_reference_guard','public.media_reference_guard()',23),
     ('public.archive','media_reference_lock','public.media_reference_lock()',30),
@@ -54,6 +67,8 @@ with expected_functions(signature,body_hash,definer,volatility,return_type,retur
     ('authenticated','public.admin_set_site(text,text)',true),
     ('anon','public.admin_delete_all(text)',false),
     ('authenticated','public.admin_delete_all(text)',true),
+    ('anon','public.admin_record_revision()',false),
+    ('authenticated','public.admin_record_revision()',false),
     ('anon','public.admin_claim_media_cleanup(text[])',false),
     ('authenticated','public.admin_claim_media_cleanup(text[])',true),
     ('anon','public.media_storage_allowed(text,text,boolean)',true),
@@ -84,6 +99,7 @@ with expected_functions(signature,body_hash,definer,volatility,return_type,retur
     on p.polrelid=to_regclass('storage.objects') and p.polname=e.policy_name
 ), checks as (
   select * from function_checks union all select * from table_checks
+  union all select * from column_checks
   union all select * from trigger_checks union all select * from permission_checks
   union all select * from policy_checks
   union all select 'admin:definition_exists',to_regprocedure('public.is_admin()') is not null

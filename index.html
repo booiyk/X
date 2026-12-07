@@ -786,7 +786,7 @@ function drawCart(bounce){
   lastCount=n;
   $('#ditems').innerHTML=n?cart.map((c,k)=>{
     const i=PM(c.id);
-    if(!i)return `<div class="ditem"><div class="th">${S.tee}</div><div><b>Produk tidak dapat dimuat</b><small>${esc(c.z)}</small></div><span>—</span></div>`;
+    if(!i)return `<div class="ditem"><div class="th">${S.tee}</div><div><b>Produk tidak dapat dimuat</b><small>${esc(c.z)}</small><button data-k="${k}" data-d="${-c.q}">Hapus</button></div><span>—</span></div>`;
     return `<div class="ditem"><div class="th">${pic(i)}</div><div><b>${esc(i.n)}</b><small>${esc(c.z)}</small><div class="qty"><button data-k="${k}" data-d="-1" aria-label="Kurangi">−</button>${c.q}<button data-k="${k}" data-d="1" aria-label="Tambah">+</button></div></div><span>${R(i.p*c.q)}</span></div>`
   }).join(''):'<p class="emp">Keranjang Anda kosong.</p>';
   if(!$('#checkout').hidden)renderCo();
@@ -1021,7 +1021,7 @@ async function placeCheckoutOrder(){
   if(!pendingOrder){
     let live=null;
     try{
-      const r=await sb.from('products').select('id,p,hidden,z,x,s');
+      const r=await sb.from('products').select('id,p,hidden,z,x,s').in('id',[...new Set(items.map(item=>item.id))]);
       if(r.error||!Array.isArray(r.data))throw r.error||new Error('verifikasi gagal');
       live=r.data;
     }catch(err){console.error(err);payErr='Tidak bisa memverifikasi keranjang, coba lagi.';return}
@@ -1172,7 +1172,7 @@ async function saveOrder(request){
 /* ===== admin ===== */
 const TIPE=[['coat','Mantel / jaket'],['tee','Kaos'],['hood','Hoodie'],['pants','Celana'],['shoe','Sepatu'],['bag','Tas'],['acc','Aksesoris'],['gem','Perhiasan']];
 let AT='produk',ED=null,CD='',FL='',LERR='',CA='',PH=[],PHDEL=[];let ORDERS_SHOWN=50;
-let sessionUid=null,adminOwner=null,authVersion=0;
+let sessionUid=null,adminOwner=null,authVersion=0,editorTransition=0;
 const statusUpdates=new Map();
 const fi=(l,n,v,t='text')=>`<label class="af">${l}<input name="${n}" type="${t}"${t==='number'?' step="1"':''} value="${esc(v??'')}"></label>`;
 const fs=(l,n,o,v)=>`<label class="af">${l}<select name="${n}">${o.map(([k,t])=>`<option value="${k}"${k===v?' selected':''}>${t}</option>`).join('')}</select></label>`;
@@ -1186,6 +1186,10 @@ function formHTML(){
   return `<form id="af">${fields}<h3 class="fh">${ED.isNew?'Barang arsip baru':'Ubah barang arsip'}</h3><div class="afg">${fi('Nama','n',d.n)}${fi('Harga (Rp)','p',d.p,'number')}${fs('Untuk','g',String(d.season||'').includes(':')?GEN:[...GEN,['both','Pria dan Wanita (format lama)']],String(d.season||'').includes(':')?String(d.season||'').split(':')[0]:'both')}${fs('Kategori','c',CATO,String(d.season||'').split(':')[1]||catOf(d.s))}${fs('Tipe barang','s',TIPE,d.s)}</div>${photosHTML()}${btn}</fieldset></form>`;
 }
 function editorBusy(edit,on){edit.busy=on;if(ED===edit){const fields=$('#af fieldset');if(fields)fields.disabled=on}}
+async function leaveEditor(){
+  const edit=ED;ED=null;PH=[];PHDEL=[];
+  return !edit||edit.busy?true:cleanupMedia(edit.uploaded||[]);
+}
 const row=(i,sub,acts)=>`<div class="ar2"><div class="t">${pic(i)}</div><div>${esc(i.n)}<small>${esc(sub)}</small></div><div class="ac">${acts}</div></div>`;
 const acts=i=>`<button data-a="edit" data-id="${esc(i.id)}">Ubah</button><button data-a="del" data-id="${esc(i.id)}">${CD===i.id?'Yakin hapus?':'Hapus'}</button>`;
 const archLabel=s=>{const [g,c]=String(s||'').split(':'),cn=(CATO.find(x=>x[0]===c)||[])[1];if(!c)return `Arsip ${s}`;return cn?`${g} · ${cn}`:`${g} · ${c}`};
@@ -1277,12 +1281,13 @@ $('#admin').addEventListener('click',async e=>{
   if(!CAN)return;
   const epoch=authVersion;
   const t=e.target.closest('[data-a],[data-tab]');if(!t)return;
-  if(t.dataset.tab){AT=t.dataset.tab;ED=null;CD='';CA='';PHDEL=[];ORDERS_SHOWN=50;return renderAdmin()}
   const a=t.dataset.a,id=t.dataset.id,isP=AT==='produk';
+  const transition=t.dataset.tab||['new','edit','cancel'].includes(a)?++editorTransition:editorTransition;
   try{
-    if(a==='new'){PH=[];PHDEL=[];ED=isP?{kind:'p',isNew:1,id:'p'+Date.now().toString(36),data:{g:'pria',c:'rtw',s:'tee',p:0}}:{kind:'a',isNew:1,id:'a'+Date.now().toString(36),data:{season:'pria:rtw',s:'tee',p:0}};renderAdmin()}
-    else if(a==='edit'){const src=(isP?ALL:ARC).find(x=>x.id===id);PH=imgList(src);PHDEL=[];ED={kind:isP?'p':'a',id,data:{...src}};renderAdmin()}
-    else if(a==='cancel'){ED=null;PHDEL=[];renderAdmin()}
+    if(t.dataset.tab){const clean=await leaveEditor();if(epoch!==authVersion||transition!==editorTransition)return;AT=t.dataset.tab;CD='';CA='';ORDERS_SHOWN=50;renderAdmin();if(!clean)flash('Draft dibatalkan.'+cleanupNote(clean));return}
+    if(a==='new'){const clean=await leaveEditor();if(epoch!==authVersion||transition!==editorTransition)return;ED=isP?{kind:'p',isNew:1,id:'p'+crypto.randomUUID(),uploaded:[],data:{g:'pria',c:'rtw',s:'tee',p:0}}:{kind:'a',isNew:1,id:'a'+crypto.randomUUID(),uploaded:[],data:{season:'pria:rtw',s:'tee',p:0}};renderAdmin();if(!clean)flash('Draft sebelumnya dibatalkan.'+cleanupNote(clean))}
+    else if(a==='edit'){const src=(isP?ALL:ARC).find(x=>x.id===id);if(!src)return;const clean=await leaveEditor();if(epoch!==authVersion||transition!==editorTransition)return;PH=imgList(src);ED={kind:isP?'p':'a',id,revision:src.revision,uploaded:[],data:{...src}};renderAdmin();if(!clean)flash('Draft sebelumnya dibatalkan.'+cleanupNote(clean))}
+    else if(a==='cancel'){const clean=await leaveEditor();if(epoch!==authVersion||transition!==editorTransition)return;renderAdmin();if(!clean)flash('Draft dibatalkan.'+cleanupNote(clean))}
     else if(a==='del'){if(CD!==id){CD=id;renderAdmin()}else{const src=(isP?ALL:ARC).find(x=>x.id===id);await ok(sb.from(isP?'products':'archive').delete().eq('id',id));if(epoch!==authVersion)return;const clean=await cleanupMedia(imgList(src));if(epoch!==authVersion)return;CD='';await loadAll();if(epoch===authVersion)flash('Dihapus'+cleanupNote(clean))}}
     else if(a==='phmain'&&ED&&!ED.busy){const k=+t.dataset.k;PH.unshift(PH.splice(k,1)[0]);renderPG()}
     else if(a==='phdel'&&ED&&!ED.busy){const u=PH.splice(+t.dataset.k,1)[0];if(u)PHDEL.push(u);renderPG()}
@@ -1303,12 +1308,12 @@ $('#admin').addEventListener('change',async e=>{
   try{
     if(t.id==='pf'&&t.files.length){
       const edit=ED,photos=PH;if(!edit||edit.busy)return;
-      const fl=[...t.files].slice(0,10-photos.length),uploaded=[];
+      const fl=[...t.files].slice(0,10-photos.length);edit.uploaded??=[];
       const form=$('#af');if(form)edit.data={...edit.data,...editorData(form,edit)};
       editorBusy(edit,true);
       const c=$('#pcount');if(c)c.textContent='Mengunggah…';
-      try{for(const f of fl){const u=await up(f);photos.push(u);uploaded.push(u);if(epoch!==authVersion)break}}
-      finally{editorBusy(edit,false);t.value='';if(ED===edit)renderPG();else if(epoch===authVersion)await cleanupMedia(uploaded)}
+      try{for(const f of fl){const u=await up(f);photos.push(u);edit.uploaded.push(u);if(epoch!==authVersion)break}}
+      finally{editorBusy(edit,false);t.value='';if(ED===edit)renderPG();else if(epoch===authVersion){const clean=await cleanupMedia(edit.uploaded);if(epoch===authVersion&&!clean)flash('Draft dibatalkan.'+cleanupNote(clean))}}
     }
     else if(t.dataset.cfg&&t.files[0]){
       FL='Mengunggah…';renderAdmin();const u=await up(t.files[0]);if(epoch!==authVersion)return;
@@ -1332,20 +1337,33 @@ $('#admin').addEventListener('submit',async e=>{
   if(e.target.id==='lg'){const g=new FormData(e.target);const {error}=await sb.auth.signInWithPassword({email:g.get('email'),password:g.get('password')});LERR=error?'Surel atau kata sandi salah.':'';renderAdmin();return}
   if(e.target.id!=='af'||!CAN||!ED||ED.busy)return;
   const epoch=authVersion;
-  const edit=ED,gone=PHDEL.slice(),p=edit.kind==='p',data=editorData(e.target,edit);
+  const edit=ED,gone=PHDEL.slice(),data=editorData(e.target,edit);
   if(!data.n){e.target.querySelector('.flash')?.remove();const m=document.createElement('p');m.className='flash';m.textContent='Nama produk wajib diisi.';e.target.prepend(m);return}
   if(!(data.p>0)){e.target.querySelector('.flash')?.remove();const m=document.createElement('p');m.className='flash';m.textContent='Harga harus lebih dari Rp 0.';e.target.prepend(m);return}
   edit.data={...edit.data,...data};editorBusy(edit,true);
   try{
-    await ok(sb.from(p?'products':'archive').upsert({id:edit.id,...data}));
+    await saveEditor(edit,data);
     if(epoch!==authVersion)return;
     const clean=await cleanupMedia(gone.filter(u=>!imgList(data).includes(u)));
     if(epoch!==authVersion)return;
+    edit.uploaded=[];
     if(ED===edit){PHDEL=[];ED=null}
     await loadAll();if(epoch===authVersion)flash('Tersimpan: '+data.n+cleanupNote(clean));
   }catch(err){if(epoch===authVersion){edit.data={...edit.data,...data};flash('Gagal menyimpan '+data.n+': '+(err.message||err.code||err))}}
-  finally{editorBusy(edit,false)}
+  finally{editorBusy(edit,false);if(ED!==edit&&epoch===authVersion){const clean=await cleanupMedia(edit.uploaded||[]);if(epoch===authVersion&&!clean)flash('Draft dibatalkan.'+cleanupNote(clean))}}
 });
+async function saveEditor(edit,data){
+  const validRevision=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+  const migration='Penyimpanan produk belum siap. Terapkan migrasi SQL revisi terbaru di Supabase, lalu buka ulang editor.';
+  if(!edit.isNew&&!validRevision(edit.revision))throw new Error(migration);
+  const table=sb.from(edit.kind==='p'?'products':'archive');
+  const query=edit.isNew?table.insert({id:edit.id,...data}):table.update(data).eq('id',edit.id).eq('revision',edit.revision);
+  const result=await query.select('id,revision').maybeSingle();
+  if(result.error){if(['42703','PGRST204'].includes(result.error.code))throw new Error(migration);throw result.error}
+  if(!result.data)throw new Error('Data telah berubah atau dihapus di tab/perangkat lain. Buka ulang editor sebelum menyimpan.');
+  if(result.data.id!==edit.id||!validRevision(result.data.revision))throw new Error('Konfirmasi penyimpanan produk tidak valid. Muat ulang lalu periksa data.');
+  edit.revision=result.data.revision;edit.isNew=false;
+}
 const csv=s=>String(s||'').split(',').map(x=>x.trim()).filter(Boolean);
 function editorData(form,edit){
   const f=new FormData(form),base={n:String(f.get('n')||'').trim(),p:Math.max(0,Math.trunc(+f.get('p')||0)),s:f.get('s'),img:PH.length>1?JSON.stringify(PH):(PH[0]||'')};
@@ -1354,12 +1372,6 @@ function editorData(form,edit){
 
 /* ===== Supabase ===== */
 async function refresh(){
-  if(LOADED&&!LOADERR&&sb){
-    const missing=cart.filter(c=>!PM(c.id));
-    if(missing.length){
-      try{await updateCart(rows=>rows.filter(c=>!missing.some(m=>String(m.id)===String(c.id)&&m.z===c.z)))}catch(e){console.error(e)}
-    }
-  }
   drawCart(false);
   route(true);
 }
@@ -1381,11 +1393,24 @@ async function setCfg(key,value){
   return epoch===authVersion?data:null;
 }
 let loadSeq=0;
+async function readCatalog(table){
+  const rows=[];let total=null;
+  do{
+    const result=await sb.from(table).select('*',{count:'exact'}).order('created_at').order('id').range(rows.length,rows.length+499);
+    if(result.error)return result;
+    if(!Array.isArray(result.data)||!Number.isSafeInteger(result.count)||result.count<0
+      ||(total!==null&&result.count!==total)||rows.length+result.data.length>result.count
+      ||(!result.data.length&&rows.length<result.count))return {data:null,error:new Error('Katalog belum dapat dimuat seluruhnya. Muat ulang halaman.')};
+    total=result.count;rows.push(...result.data);
+  }while(rows.length<total);
+  if(new Set(rows.map(row=>row.id)).size!==rows.length)return {data:null,error:new Error('Katalog berubah selama dimuat. Muat ulang halaman.')};
+  return {data:rows,error:null};
+}
 async function loadAll(){
   if(!sb)return;
   const mySeq=++loadSeq;
   try{
-    const [p,a,c,o]=await Promise.all([sb.from('products').select('*').order('created_at'),sb.from('archive').select('*').order('created_at'),sb.from('site').select('data').eq('id','config').maybeSingle(),CAN?sb.from('orders').select('*').order('ts',{ascending:false}):Promise.resolve({data:[],error:null})]);
+    const [p,a,c,o]=await Promise.all([readCatalog('products'),readCatalog('archive'),sb.from('site').select('data').eq('id','config').maybeSingle(),CAN?sb.from('orders').select('*').order('ts',{ascending:false}):Promise.resolve({data:[],error:null})]);
     if(mySeq!==loadSeq)return;
     if(!p.error&&Array.isArray(p.data)){ALL=p.data;LOADERR=false;if(!ALL.length){ITEMS=DEF}else{ITEMS=ALL.filter(x=>!x.hidden);if(!ITEMS.some(x=>x.g==='wanita'))ITEMS=ITEMS.concat(DEF.filter(x=>x.g==='wanita'))}}else{ITEMS=[];LOADERR=true}
     SAMPLE=ITEMS.some(x=>typeof x.id==='number');

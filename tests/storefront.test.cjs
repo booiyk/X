@@ -7,7 +7,8 @@ const {webcrypto} = require('node:crypto');
 
 const html = readFileSync(join(__dirname,'..','index.html'), 'utf8');
 const source = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-const product = {id:'live',n:'Produk uji',p:100000,g:'pria',c:'rtw',s:'tee',nw:true};
+const revision='11111111-1111-4111-8111-111111111111',nextRevision='22222222-2222-4222-8222-222222222222';
+const product = {id:'live',n:'Produk uji',p:100000,g:'pria',c:'rtw',s:'tee',nw:true,revision};
 const media = 'https://example.invalid/storage/v1/object/public/media/photo.webp';
 const deferred = () => {
   let resolve;
@@ -52,7 +53,7 @@ function boot({sdk=true,configured=true,missingConfig=false,clientError=false,st
   for(const id of ['burger','navpanel','scrim','drawer','cartBtn','npclose','dclose','dgo','cn','dsum','ditems','home','shop','pdp','kr','admin','checkout','legal','film','hM','hW','cookie','cookieOk'])elements.set('#'+id,new Element(id));
   async function dispatch(query){
     calls.push({...query});
-    const result=await (request?request({...query}):{data:query.table==='products'?[product]:[],error:null});
+    const result=await (request?request({...query}):{data:query.single&&['insert','update'].includes(query.action)?{id:query.filters?.id??query.value.id,revision:query.action==='insert'?revision:nextRevision}:query.table==='products'?[product]:[],error:null});
     if(query.rpc==='place_order'&&!result.error&&(result.data==null||Array.isArray(result.data)))return {...result,data:{no:query.value.no}};
     return query.exact&&Array.isArray(result.data)?{count:result.data.length,...result}:result;
   }
@@ -62,10 +63,13 @@ function boot({sdk=true,configured=true,missingConfig=false,clientError=false,st
       const builder={then(resolve,reject) {
         return dispatch(query).then(resolve,reject);
       }};
-      for(const method of ['select','order','eq','maybeSingle','delete','not','insert','upsert','update'])builder[method]=(...args)=>{
+      for(const method of ['select','order','eq','in','range','maybeSingle','delete','not','insert','upsert','update'])builder[method]=(...args)=>{
         if(['delete','insert','upsert','update'].includes(method)){query.action=method;query.value=args[0];}
-        if(method==='select')query.exact=args[1]?.count==='exact';
+        if(method==='select'){query.columns=args[0];query.exact=args[1]?.count==='exact';}
         if(method==='maybeSingle')query.single=true;
+        if(method==='eq')query.filters={...query.filters,[args[0]]:args[1]};
+        if(method==='in')query.in={column:args[0],values:Array.from(args[1])};
+        if(method==='range')query.range=Array.from(args);
         return builder;
       };
       return builder;
@@ -107,13 +111,14 @@ for(const options of [{sdk:false},{clientError:true}]) {
   });
 }
 
-test('refresh on checkout removes products no longer available',async()=>{
-  const app=boot();
-  app.evaluate(`LOADED=true;ITEMS=[${JSON.stringify(product)}];cart=[{id:'live',z:'M',q:1},{id:'deleted',z:'M',q:1}];`);
+test('refresh preserves cart entries omitted from a partial catalogue response',async()=>{
+  const saved=[{id:'live',z:'M',q:1},{id:'beyond-first-page',z:'M',q:1}];
+  const app=boot({stored:{x_cart:JSON.stringify(saved)}});
+  app.evaluate(`LOADED=true;ITEMS=[${JSON.stringify(product)}]`);
   app.elements.get('#checkout').hidden=false;
   await app.evaluate('refresh()');
-  assert.equal(app.evaluate('cart.length'),1);
-  assert.equal(JSON.parse(app.storage.get('x_cart')).length,1);
+  assert.equal(app.evaluate('cart.length'),2);
+  assert.deepEqual(JSON.parse(app.storage.get('x_cart')),saved);
 });
 
 test('network failure during refresh preserves unknown cart entries',async()=>{
@@ -121,6 +126,38 @@ test('network failure during refresh preserves unknown cart entries',async()=>{
   app.evaluate(`LOADED=true;ITEMS=[${JSON.stringify(product)}];cart=[{id:'deleted',z:'M',q:1}];`);
   await app.evaluate('loadAll()');
   assert.equal(app.evaluate('LOADERR'),true);
+  assert.equal(app.evaluate('cart.length'),1);
+});
+
+test('catalogue loading follows short server pages until the exact total is loaded',async()=>{
+  const rows=[product,{...product,id:'second'},{...product,id:'third'}];
+  const app=boot({request:q=>{
+    if(q.table==='products'){
+      const start=q.range?.[0]||0;return {data:rows.slice(start,start+2),count:rows.length,error:null};
+    }
+    return {data:q.single?null:[],error:null};
+  }});
+  await app.evaluate('loadAll()');
+  assert.equal(app.evaluate('LOADERR'),false);
+  assert.deepEqual(JSON.parse(app.evaluate('JSON.stringify(ALL.map(row=>row.id))')),['live','second','third']);
+  const pages=app.calls.filter(q=>q.table==='products');
+  assert.deepEqual(pages.map(q=>q.range[0]),[0,2]);assert.ok(pages.every(q=>q.exact));
+});
+
+for(const problem of ['failed-page','empty-page','changed-count','duplicate-row'])test(`an incomplete catalogue never prunes the saved cart (${problem})`,async()=>{
+  const saved=[{id:'third',z:'M',q:1}],app=boot({stored:{x_cart:JSON.stringify(saved)},request:q=>{
+    if(q.table==='products'){
+      if(!q.range?.[0])return {data:[product],count:2,error:null};
+      if(problem==='failed-page')return {data:null,count:null,error:new Error('Fixture second page failed')};
+      if(problem==='empty-page')return {data:[],count:2,error:null};
+      if(problem==='changed-count')return {data:[{...product,id:'third'}],count:3,error:null};
+      return {data:[product],count:2,error:null};
+    }
+    return {data:q.single?null:[],error:null};
+  }});
+  await app.evaluate('loadAll()');
+  assert.equal(app.evaluate('LOADERR'),true);
+  assert.deepEqual(savedItems(app.storage),saved);
   assert.equal(app.evaluate('cart.length'),1);
 });
 
@@ -362,10 +399,10 @@ for(const succeeds of [true,false])test(`saving product A preserves a newer edit
   const gate=deferred();let saving=false;
   const rows=[{...product,id:'A',n:'Produk A',img:media.replace('photo','A')},{...product,id:'B',n:'Produk B',img:media.replace('photo','B')}];
   const app=boot({request:query=>{
-    if(query.action==='upsert'){saving=true;return gate.promise;}
+    if(query.table==='products'&&query.action==='update'){saving=true;return gate.promise;}
     return {data:query.table==='products'?rows:[],error:null};
   }});
-  app.evaluate(`CAN=true;LOADED=true;ALL=${JSON.stringify(rows)};ED={kind:'p',id:'A',data:ALL[0]};PH=[ALL[0].img];PHDEL=['https://example.invalid/storage/v1/object/public/media/old-A.webp']`);
+  app.evaluate(`CAN=true;LOADED=true;ALL=${JSON.stringify(rows)};ED={kind:'p',id:'A',revision:'11111111-1111-4111-8111-111111111111',data:ALL[0]};PH=[ALL[0].img];PHDEL=['https://example.invalid/storage/v1/object/public/media/old-A.webp']`);
   const form=new app.Element('af');form.entries=[['n','Produk A'],['p','100000'],['s','tee'],['g','pria'],['c','rtw'],['z','M'],['x','']];
   const admin=app.elements.get('#admin'),pending=admin.emit('submit',form);
   await waitFor(()=>saving);
@@ -374,7 +411,7 @@ for(const succeeds of [true,false])test(`saving product A preserves a newer edit
   }
   const formB=new app.Element('af');app.elements.set('#af',formB);
   const currentView=admin.innerHTML;
-  gate.resolve({error:succeeds?null:new Error('save refused')});await pending;
+  gate.resolve({data:succeeds?{id:'A',revision:nextRevision}:null,error:succeeds?null:new Error('save refused')});await pending;
   assert.equal(app.evaluate('ED.id'),'B');
   assert.equal(app.evaluate('ED.data.n'),'Produk B');
   assert.equal(app.evaluate('PHDEL[0]'),rows[1].img);
@@ -443,6 +480,105 @@ function editorForm(app,name='Produk A'){
   return form;
 }
 
+for(const kind of ['p','a'])test(`stale ${kind==='p'?'product':'archive'} editor cannot overwrite a newer price`,async()=>{
+  const table=kind==='p'?'products':'archive',tab=kind==='p'?'produk':'kronologi';
+  let stored={...product,id:'shared',n:'Shared fixture',season:'pria:rtw',hidden:false};
+  const initial=structuredClone(stored),writes=[];
+  const request=q=>{
+    if(q.table===table&&q.action==='update'){
+      writes.push(q);assert.equal(q.filters.id,'shared');
+      if(q.filters.revision!==stored.revision)return {data:null,error:null};
+      stored={...stored,...q.value,revision:nextRevision};
+      return {data:{id:stored.id,revision:stored.revision},error:null};
+    }
+    return {data:q.table===table?[structuredClone(stored)]:q.single?null:[],error:null};
+  };
+  const a=boot({request}),b=boot({request});
+  for(const app of [a,b]){
+    app.evaluate(`CAN=true;LOADED=true;AT=${JSON.stringify(tab)};${kind==='p'?'ALL':'ARC'}=[${JSON.stringify(initial)}]`);
+    const edit=Object.assign(new app.Element(),{dataset:{a:'edit',id:'shared'}});
+    await app.elements.get('#admin').emit('click',edit);
+    assert.equal(app.evaluate('ED.revision'),revision);
+  }
+  const formA=editorForm(a,'Shared fixture');formA.entries=formA.entries.map(([key,value])=>[key,key==='p'?'150000':value]);
+  await a.elements.get('#admin').emit('submit',formA);
+  assert.equal(stored.p,150000);assert.equal(stored.revision,nextRevision);
+  const formB=editorForm(b,'Changed from old draft');if(kind==='p')formB.entries.push(['hidden','on']);
+  b.elements.set('#af',formB);
+  await b.elements.get('#admin').emit('submit',formB);
+  assert.equal(stored.p,150000);assert.equal(stored.n,'Shared fixture');
+  assert.equal(b.evaluate('ED.id'),'shared');assert.equal(b.evaluate('ED.data.n'),'Changed from old draft');
+  assert.equal(b.evaluate('ED.revision'),revision);
+  assert.match(formB.children[0].textContent,/Data telah berubah atau dihapus/);
+  assert.equal(writes.length,2);assert.ok(writes.every(q=>q.filters.revision===revision));
+  assert.equal([...a.calls,...b.calls].some(q=>q.action==='upsert'),false);
+});
+
+test('saving a deleted record preserves the draft and cannot recreate its row',async()=>{
+  const app=boot({request:q=>({data:q.action==='update'?null:[],error:null})});
+  app.evaluate(`CAN=true;ED={kind:'p',id:'deleted',revision:${JSON.stringify(revision)},data:{n:'Deleted fixture'}};PH=[]`);
+  const form=editorForm(app,'Keep this draft');app.elements.set('#af',form);
+  await app.elements.get('#admin').emit('submit',form);
+  assert.equal(app.evaluate('ED.id'),'deleted');assert.equal(app.evaluate('ED.data.n'),'Keep this draft');
+  const writes=app.calls.filter(q=>['insert','upsert','update'].includes(q.action));
+  assert.equal(writes.length,1);assert.equal(writes[0].action,'update');
+  assert.deepEqual(writes[0].filters,{id:'deleted',revision});
+  assert.match(form.children[0].textContent,/Data telah berubah atau dihapus/);
+  assert.equal(app.calls.some(q=>q.rpc==='admin_claim_media_cleanup'||q.action==='removeMedia'),false);
+});
+
+test('a colliding new record ID is rejected instead of replacing an existing row',async()=>{
+  const app=boot({request:q=>({data:null,error:q.action==='insert'?{code:'23505',message:'Fixture ID already exists'}:null})});
+  app.evaluate("CAN=true;ED={kind:'p',isNew:1,id:'existing',data:{n:'New draft'}};PH=[]");
+  const form=editorForm(app,'New draft');app.elements.set('#af',form);
+  await app.elements.get('#admin').emit('submit',form);
+  const writes=app.calls.filter(q=>['insert','upsert','update'].includes(q.action));
+  assert.equal(writes.length,1);assert.equal(writes[0].action,'insert');
+  assert.equal(writes[0].value.id,'existing');assert.equal(writes[0].single,true);
+  assert.equal(app.evaluate('ED.isNew'),1);assert.match(form.children[0].textContent,/Fixture ID already exists/);
+});
+
+test('a new record uses insert and accepts its server-issued revision',async()=>{
+  const app=boot();
+  app.evaluate("CAN=true;ED={kind:'p',isNew:1,id:'new-record',data:{n:'New record'}};PH=[]");
+  const edit=app.evaluate('ED');
+  await app.elements.get('#admin').emit('submit',editorForm(app,'New record'));
+  const writes=app.calls.filter(q=>['insert','upsert','update'].includes(q.action));
+  assert.equal(writes.length,1);assert.equal(writes[0].action,'insert');assert.equal(writes[0].value.id,'new-record');
+  assert.equal(writes[0].columns,'id,revision');assert.equal(writes[0].single,true);
+  assert.equal(edit.revision,revision);assert.equal(edit.isNew,false);assert.equal(app.evaluate('ED'),null);
+});
+
+for(const code of ['42703','PGRST204'])test(`missing revision column requests migration without a write fallback (${code})`,async()=>{
+  const app=boot({request:q=>({data:null,error:q.action==='update'?{code,message:'Fixture column revision missing'}:null})});
+  app.evaluate(`CAN=true;ED={kind:'p',id:'legacy',revision:${JSON.stringify(revision)},data:{n:'Legacy draft'}};PH=[]`);
+  const form=editorForm(app,'Legacy draft');app.elements.set('#af',form);
+  await app.elements.get('#admin').emit('submit',form);
+  assert.equal(app.calls.filter(q=>q.action==='update').length,1);
+  assert.equal(app.calls.some(q=>['insert','upsert'].includes(q.action)),false);
+  assert.equal(app.evaluate('ED.id'),'legacy');assert.match(form.children[0].textContent,/migrasi SQL revisi terbaru/);
+});
+
+for(const token of [undefined,null,0,'invalid'])test(`missing revision migration fails closed (${String(token)})`,async()=>{
+  const app=boot();
+  app.evaluate(`CAN=true;ED={kind:'p',id:'legacy',revision:${JSON.stringify(token)??'undefined'},data:{n:'Legacy draft'}};PH=[]`);
+  const form=editorForm(app,'Legacy draft');app.elements.set('#af',form);
+  await app.elements.get('#admin').emit('submit',form);
+  assert.equal(app.evaluate('ED.id'),'legacy');
+  assert.equal(app.calls.some(q=>['insert','upsert','update'].includes(q.action)),false);
+  assert.match(form.children[0].textContent,/migrasi SQL revisi terbaru/);
+});
+
+for(const reply of [null,{}, {id:'other',revision:nextRevision},{id:'A',revision:'invalid'}])test(`invalid record save confirmation preserves the draft (${JSON.stringify(reply)})`,async()=>{
+  const app=boot({request:q=>({data:q.action==='update'?reply:[],error:null})});
+  app.evaluate(`CAN=true;ED={kind:'p',id:'A',revision:${JSON.stringify(revision)},data:{n:'Keep draft'}};PH=[]`);
+  const form=editorForm(app,'Keep draft');app.elements.set('#af',form);
+  await app.elements.get('#admin').emit('submit',form);
+  assert.equal(app.evaluate('ED.id'),'A');assert.equal(app.evaluate('ED.revision'),revision);
+  assert.match(form.children[0].textContent,reply===null?/Data telah berubah atau dihapus/:/Konfirmasi penyimpanan produk tidak valid/);
+  assert.equal(app.calls.some(q=>q.rpc==='admin_claim_media_cleanup'||q.action==='removeMedia'),false);
+});
+
 test('a photo batch remains attached to editor A after opening B',async()=>{
   const gate=deferred(),files=[];
   const app=boot({upload:(name,file)=>{files.push(file.name);return files.length===1?gate.promise:Promise.resolve({error:null});}});
@@ -461,15 +597,15 @@ test('a photo batch remains attached to editor A after opening B',async()=>{
 
 test('saving locks the current fieldset and rejects duplicate submits',async()=>{
   const gate=deferred();let writes=0;
-  const app=boot({request:q=>{if(q.action==='upsert'){writes++;return gate.promise;}return {data:[],error:null};}});
-  app.evaluate("CAN=true;ED={kind:'p',id:'A',data:{n:'Produk A'}};PH=[]");
+  const app=boot({request:q=>{if(q.table==='products'&&q.action==='update'){writes++;return gate.promise;}return {data:[],error:null};}});
+  app.evaluate("CAN=true;ED={kind:'p',id:'A',revision:'11111111-1111-4111-8111-111111111111',data:{n:'Produk A'}};PH=[]");
   const fields=new app.Element();app.elements.set('#af fieldset',fields);
   const form=editorForm(app),admin=app.elements.get('#admin');
   const pending=admin.emit('submit',form);await waitFor(()=>writes===1);
   assert.equal(fields.disabled,true);
   assert.match(app.evaluate('formHTML()'),/<fieldset[^>]* disabled>/);
   await admin.emit('submit',form);assert.equal(writes,1);
-  gate.resolve({error:null});await pending;
+  gate.resolve({data:{id:'A',revision:nextRevision},error:null});await pending;
   assert.equal(app.evaluate('ED'),null);
 });
 
@@ -568,12 +704,15 @@ test('product deletion claims its old media only after the database accepts the 
 test('a delayed cleanup snapshot cannot delete media restored by another editor',async()=>{
   const gate=deferred();let reading=false,stored={...product,img:''};
   const request=q=>{
-    if(q.exact&&q.table==='products'){reading=true;return gate.promise}
-    if(q.action==='upsert')stored={...stored,...q.value};
+    if(q.exact&&q.columns==='img'&&q.table==='products'){reading=true;return gate.promise}
+    if(q.table==='products'&&q.action==='update'){
+      assert.deepEqual(q.filters,{id:'live',revision});stored={...stored,...q.value,revision:nextRevision};
+      return {data:{id:stored.id,revision:stored.revision},error:null};
+    }
     return {data:q.table==='products'?[stored]:q.table==='site'&&q.single?{data:{}}:[],error:null};
   };
   const a=boot({request}),b=boot({request});
-  b.evaluate(`CAN=true;LOADED=true;ALL=[${JSON.stringify({...product,img:media})}];ED={kind:'p',id:'live',data:ALL[0]};PH=[${JSON.stringify(media)}]`);
+  b.evaluate(`CAN=true;LOADED=true;ALL=[${JSON.stringify({...product,img:media})}];ED={kind:'p',id:'live',revision:'11111111-1111-4111-8111-111111111111',data:ALL[0]};PH=[${JSON.stringify(media)}]`);
   const cleanup=a.evaluate(`cleanupMedia([${JSON.stringify(media)}])`);await waitFor(()=>reading);
   await b.elements.get('#admin').emit('submit',editorForm(b,'Restored product'));
   assert.equal(stored.img,media);
@@ -678,12 +817,12 @@ test('an admin response from an old identity cannot repopulate the new session',
 
 test('a save response after switching account does not reveal the previous draft',async()=>{
   const gate=deferred();let saving=false;
-  const app=boot({request:q=>{if(q.action==='upsert'){saving=true;return gate.promise}return {data:[],error:null}}});
+  const app=boot({request:q=>{if(q.table==='products'&&q.action==='update'){saving=true;return gate.promise}return {data:[],error:null}}});
   app.elements.get('#admin').hidden=false;app.context.location.hash='#/admin';
-  app.evaluate("setSession({user:{id:'admin-A'}});ED={kind:'p',id:'A',data:{n:'Private draft A'}};PH=[]");
+  app.evaluate("setSession({user:{id:'admin-A'}});ED={kind:'p',id:'A',revision:'11111111-1111-4111-8111-111111111111',data:{n:'Private draft A'}};PH=[]");
   const pending=app.elements.get('#admin').emit('submit',editorForm(app,'Private draft A'));
   await waitFor(()=>saving);app.evaluate("setSession({user:{id:'customer-B'}})");
-  gate.resolve({error:null});await pending;
+  gate.resolve({data:{id:'A',revision:nextRevision},error:null});await pending;
   assert.doesNotMatch(app.elements.get('#admin').innerHTML,/Private draft A/);
 });
 
@@ -766,7 +905,7 @@ test('failure to save confirmation retains the same request for a retry',async()
 
 test('media cleanup never continues under a different identity after awaiting reads',async()=>{
   const gate=deferred();let reading=false;
-  const app=boot({request:q=>{if(q.exact){reading=true;return gate.promise}return {data:[],error:null}}});
+  const app=boot({request:q=>{if(q.exact&&q.columns==='img'){reading=true;return gate.promise}return {data:[],error:null}}});
   app.evaluate("setSession({user:{id:'admin-A'}})");
   const pending=app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`);await waitFor(()=>reading);
   app.evaluate("setSession({user:{id:'customer-B'}})");gate.resolve({data:[],count:0,error:null});
@@ -944,11 +1083,11 @@ test('quantity buttons apply their delta to the current shared cart',async()=>{
   assert.equal(savedItems(sharedStorage)[0].q,3);
 });
 
-test('pruning an unavailable local product preserves a different tab addition',async()=>{
+test('refresh never prunes a missing local product or a different tab addition',async()=>{
   const app=boot({stored:{x_cart:JSON.stringify([{id:'deleted',z:'M',q:1},{id:'next',z:'M',q:1}])}});
   app.evaluate(`LOADED=true;ITEMS=${JSON.stringify([product])};cart=[{id:'deleted',z:'M',q:1}]`);
   await app.evaluate('refresh()');
-  assert.deepEqual(savedItems(app.storage),[{id:'next',z:'M',q:1}]);
+  assert.deepEqual(savedItems(app.storage),[{id:'deleted',z:'M',q:1},{id:'next',z:'M',q:1}]);
 });
 
 test('cart storage failure after order success keeps its identity for retry',async()=>{

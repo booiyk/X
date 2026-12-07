@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
-const {createHash} = require('node:crypto');
+const {createHash,randomUUID} = require('node:crypto');
 const {createServer} = require('node:http');
 const {readFileSync,existsSync,mkdtempSync,rmSync} = require('node:fs');
 const {tmpdir} = require('node:os');
@@ -9,7 +9,7 @@ const {join,resolve} = require('node:path');
 // Browser nyata, backend fixture localhost, tanpa dependency atau data production.
 const root=resolve(__dirname,'..');
 const chrome=process.argv[2]||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const products=['live','next'].map((id,index)=>({id,n:'Browser fixture '+id,p:100000+index*10000,g:'pria',c:'rtw',s:'tee',z:['M'],nw:true,hidden:false}));
+const products=['live','next'].map((id,index)=>({id,n:'Browser fixture '+id,p:100000+index*10000,g:'pria',c:'rtw',s:'tee',z:['M'],nw:true,hidden:false,revision:'11111111-1111-4111-8111-111111111111'}));
 const customer={email:'customer@example.invalid',ln:'Browser fixture',address:'Fixture address',city:'Fixture city',prov:'Bali',zip:'12345',phone:'0000000000',country:'Indonesia',pay:'QRIS'};
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
@@ -51,10 +51,13 @@ window.supabase={createClient(){
   return {
     from(table){
       const query={table,action:'select'},builder={then(resolve,reject){return run(query).then(resolve,reject)}};
-      for(const name of ['select','order','eq','maybeSingle','insert','upsert','update','delete','not'])builder[name]=(...args)=>{
+      for(const name of ['select','order','eq','in','range','maybeSingle','insert','upsert','update','delete','not'])builder[name]=(...args)=>{
         if(['insert','upsert','update','delete'].includes(name)){query.action=name;query.value=args[0]}
-        if(name==='select')query.exact=args[1]?.count==='exact';
+        if(name==='select'){query.columns=args[0];query.exact=args[1]?.count==='exact';}
         if(name==='maybeSingle')query.single=true;
+        if(name==='eq')query.filters={...query.filters,[args[0]]:args[1]};
+        if(name==='in')query.in={column:args[0],values:args[1]};
+        if(name==='range')query.range=args;
         return builder;
       };
       return builder;
@@ -81,7 +84,7 @@ function fixtureHTML(){
   return original.replace(/<script\b[^>]*\bsrc=[^>]*>[\s\S]*?<\/script>/gi,'').replace(match[0],'<script>'+fixtureScript()+script+'</script>');
 }
 
-function newState(){return {orders:new Map(),orderCalls:[],config:{},configWrites:[],uploads:[],failUploadSuffix:null,waitingOrders:[],holdOrders:false,waitingConfig:[],holdFirstConfig:false,directConfigWrites:0,cleanupResult:{claimed:[],retained:[]},cleanupCalls:[],removals:[]};}
+function newState(){return {products:structuredClone(products),archive:[],recordWrites:[],orders:new Map(),orderCalls:[],config:{},configWrites:[],uploads:[],failUploadSuffix:null,waitingOrders:[],holdOrders:false,waitingConfig:[],holdFirstConfig:false,directConfigWrites:0,cleanupResult:{claimed:[],retained:[]},cleanupCalls:[],removals:[]};}
 
 async function main(){
   assert.equal(typeof WebSocket,'function','Use Node.js with native WebSocket (Node 24 recommended)');
@@ -112,11 +115,26 @@ async function main(){
           result.data={previous,data:{...state.config}};state.configWrites.push({...state.config});
           if(state.holdFirstConfig&&state.configWrites.length===1)await new Promise(resolve=>state.waitingConfig.push(resolve));
         }else if(query.upload){state.uploads.push(query.upload);if(state.failUploadSuffix&&query.upload.endsWith(state.failUploadSuffix))result.error={message:'Fixture upload refused'};}
-        else if(query.table==='products')result.data=products;
+        else if(['products','archive'].includes(query.table)){
+          const rows=state[query.table],matches=row=>Object.entries(query.filters||{}).every(([key,value])=>row[key]===value);
+          if(query.action==='update'){
+            state.recordWrites.push(query);const row=rows.find(matches);
+            if(row){Object.assign(row,query.value,{revision:randomUUID()});result.data={id:row.id,revision:row.revision};}
+          }else if(query.action==='insert'){
+            state.recordWrites.push(query);
+            if(rows.some(row=>row.id===query.value.id))result.error={code:'23505',message:'Fixture ID already exists'};
+            else{const row={...query.value,revision:randomUUID()};rows.push(row);result.data={id:row.id,revision:row.revision};}
+          }else if(query.action==='select'){
+            result.data=rows.filter(row=>matches(row)&&(!query.in||query.in.values.includes(row[query.in.column])));
+            if(query.exact)result.count=result.data.length;
+            if(query.range)result.data=result.data.slice(query.range[0],query.range[1]+1);
+          }
+          else throw new Error('Unexpected fixture record write: '+query.action);
+        }
         else if(query.table==='site'&&query.action!=='select'){++state.directConfigWrites;result.error={message:'Direct config writes refused'};}
         else if(query.table==='site')result.data=query.single?{id:'config',data:{...state.config}}:[{id:'config',data:{...state.config}}];
         else result.data=[];
-        if(query.exact)result.count=result.data.length;
+        if(query.exact)result.count??=result.data.length;
         res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(result));return;
       }
       if(req.url?.split('?')[0]==='/'){
@@ -294,6 +312,25 @@ async function main(){
       assert.equal(await tab.app('cleanupMedia(['+JSON.stringify(url)+'])'),true);
       assert.deepEqual(state.cleanupCalls,[['browser-fixture.webp'],['browser-fixture.webp']]);
       assert.deepEqual(state.removals,[['browser-fixture.webp']]);
+    });
+    await scenario('two product editors reject a stale save without overwriting the newer price',async contextId=>{
+      const first=await page(contextId),other=await page(contextId);
+      for(const tab of [first,other]){
+        await tab.app("setSession({user:{id:'browser-admin'}});AT='produk';location.hash='#/admin';route(true)");
+        await until(()=>tab.app("ALL.some(row=>row.id==='live')"),'admin product data loaded');
+        await tab.evaluate('document.querySelector("[data-a=edit][data-id=live]").click()');
+        await until(()=>tab.evaluate('!!document.querySelector("#af")'),'product editor visible');
+      }
+      await first.evaluate('document.querySelector("#af [name=p]").value="150000";document.querySelector("#af").requestSubmit()');
+      await until(()=>first.app('ED===null'),'first editor saved');
+      await other.evaluate('document.querySelector("#af [name=hidden]").checked=true;document.querySelector("#af").requestSubmit()');
+      await until(()=>other.evaluate('document.querySelector("#af").textContent.includes("Data telah berubah atau dihapus")'),'stale edit conflict displayed');
+      const stored=state.products.find(row=>row.id==='live');
+      assert.equal(stored.p,150000);assert.equal(stored.hidden,false);
+      assert.equal(await other.evaluate('document.querySelector("#af [name=hidden]").checked'),true);
+      assert.equal(await other.app('ED.revision'),'11111111-1111-4111-8111-111111111111');
+      assert.equal(state.recordWrites.length,2);
+      assert.ok(state.recordWrites.every(query=>query.action==='update'&&query.filters.revision==='11111111-1111-4111-8111-111111111111'));
     });
     await scenario('old receipt does not confirm a new purchase without sending it',async contextId=>{
       const first=await page(contextId),other=await page(contextId);

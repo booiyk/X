@@ -11,17 +11,20 @@ Pesanan checkout disimpan di Supabase; pembayaran dikonfirmasi manual dan belum 
 - `config.js` — tempat mengisi data Supabase
 - `supabase.sql` — pembuat tabel dan aturan keamanan
 - `tests/storefront.test.cjs` — pengujian regresi lokal, tanpa dependency tambahan
+- `tests/draft-cart.test.cjs` — regresi pembatalan draft dan keranjang saat katalog parsial
 - `tests/browser-concurrency.cjs` — pengujian antartab dengan Chrome dan backend fixture localhost
 - `tests/orders-guard.cjs` — pengujian trigger pesanan pada PostgreSQL test
 - `tests/supabase-integration.cjs` — pengujian schema, RPC, dan RLS dengan fixture PostgreSQL
 - `tests/orders-concurrency.cjs` — pengujian dua koneksi PostgreSQL pada batas pesanan
 - `tests/site-concurrency.cjs` — pengujian perubahan Tampilan melalui dua koneksi PostgreSQL
+- `tests/record-concurrency.cjs` — pengujian dua editor produk/arsip dengan revisi yang sama
 - `tests/media-cleanup.cjs` — pengujian klaim media, RLS Storage, dan transaksi bersamaan
 - `tests/live-readiness.cjs` — pemeriksaan situs live melalui pembacaan publik saja
 - `migrations/20261207_atomic_site_config.sql` — pembaruan Tampilan untuk database yang sudah terpasang
 - `migrations/20261207_order_rate_lock.sql` — penguncian batas pesanan tanpa mengganti pengaturan admin
 - `migrations/20261207_safe_media_cleanup.sql` — penjagaan referensi dan penghapusan media
-- `migrations/20261207_verify_readiness.sql` — 49 pemeriksaan metadata tanpa membaca data pengguna
+- `migrations/20261207_record_revisions.sql` — token revisi untuk mendeteksi konflik editor
+- `migrations/20261207_verify_readiness.sql` — 56 pemeriksaan metadata tanpa membaca data pengguna
 
 ## Memperbarui instalasi yang sudah ada
 
@@ -30,18 +33,25 @@ Untuk database yang sudah memakai schema X, jalankan file berikut secara berurut
 1. [Migrasi batas pesanan](migrations/20261207_order_rate_lock.sql).
 2. [Migrasi Tampilan](migrations/20261207_atomic_site_config.sql).
 3. [Migrasi pembersihan media](migrations/20261207_safe_media_cleanup.sql).
-4. [Pemeriksaan kesiapan](migrations/20261207_verify_readiness.sql): hasilnya harus **49 baris dengan `ready = true`**. Hasil `false` juga dapat menunjukkan definisi kustom; tinjau penyebabnya sebelum mengganti fungsi.
+4. [Migrasi revisi editor](migrations/20261207_record_revisions.sql).
+5. [Pemeriksaan kesiapan](migrations/20261207_verify_readiness.sql): hasilnya harus **56 baris dengan `ready = true`**. Hasil `false` juga dapat menunjukkan definisi kustom; tinjau penyebabnya sebelum mengganti fungsi.
 
-Ketiga migrasi dapat dijalankan ulang dan mempertahankan data serta fungsi/email admin yang sudah terpasang. Migrasi pesanan mempertahankan trigger dan hak akses fungsi lama. Migrasi Tampilan menambahkan RPC `admin_set_site` serta menolak penulisan langsung seluruh konfigurasi dari client lama. Migrasi media membatasi penghapusan Storage pada file yang sudah diklaim server dan mencegah editor lama memakai kembali nama tersebut. Pemasangan baru tetap memakai `supabase.sql`; jangan menjalankan ulang schema penuh dengan email admin bawaan pada instalasi yang sudah disesuaikan.
+Keempat migrasi dapat dijalankan ulang dan mempertahankan data serta fungsi/email admin yang sudah terpasang. Migrasi pesanan mempertahankan trigger dan hak akses fungsi lama. Migrasi Tampilan menambahkan RPC `admin_set_site` serta menolak penulisan langsung seluruh konfigurasi dari client lama. Migrasi media membatasi penghapusan Storage pada file yang sudah diklaim server dan mencegah editor lama memakai kembali nama tersebut. Migrasi revisi menambahkan kolom UUID `revision` pada produk/arsip dan menggantinya melalui trigger setiap kali baris ditulis. Pemasangan baru tetap memakai `supabase.sql`; jangan menjalankan ulang schema penuh dengan email admin bawaan pada instalasi yang sudah disesuaikan.
 
 Setelah migrasi berhasil, muat ulang seluruh tab dashboard. RPC yang belum terpasang menghasilkan pesan pembaruan SQL; file media tetap disimpan apabila klaim/penghapusannya belum terkonfirmasi. Commit/push tidak menjalankan migrasi pada Supabase live. Pemeriksaan kesiapan hanya memeriksa metadata, sehingga login admin, unggahan, dan checkout live tetap perlu diverifikasi melalui akses yang sesuai.
+
+Editor produk/arsip kini menyimpan hanya jika token revisi masih cocok. Jika baris berubah atau dihapus oleh editor lain, simpan ditolak dan draft tetap tersedia untuk diperiksa; buka ulang editor untuk mengambil versi terbaru. Produk baru memakai insert dengan ID UUID sehingga tidak mengganti produk yang kebetulan memiliki ID sama. Tanpa migrasi revisi, penyimpanan menampilkan instruksi penerapan SQL. Semua tab admin harus dimuat ulang agar memakai pemeriksaan revisi ini.
+
+Produk dan arsip dibaca per halaman dengan jumlah total yang diperiksa. Jika halaman berikutnya gagal atau total berubah selama pemuatan, katalog menampilkan kegagalan tanpa menghapus keranjang. Barang yang tidak termuat dapat dihapus sendiri lewat tombol **Hapus** di drawer. Verifikasi checkout hanya meminta ID produk yang sedang dipesan.
+
+Unggahan baru dicatat pada draft asal. Membatalkan draft atau beralih tab/editor meminta pembersihan file tersebut melalui klaim server, termasuk foto yang sudah dikeluarkan dari galeri draft. Foto asli yang tersimpan di produk tetap dipertahankan. Penyimpanan yang masih berjalan diselesaikan dahulu sebelum pembersihan; jika akses sesi berakhir atau klaim gagal, file dapat tetap tersimpan dan tidak dianggap berhasil dibersihkan.
 
 ## Pengujian lokal
 
 Dengan Node.js 18 atau lebih baru, jalankan dari folder repo:
 
 ```sh
-node --test tests/storefront.test.cjs
+node --test tests/storefront.test.cjs tests/draft-cart.test.cjs
 ```
 
 Pengujian menggunakan DOM dan Supabase tiruan di memori, tanpa akses jaringan atau perubahan database asli. Skenarionya mencakup kegagalan pustaka/koneksi, keranjang saat checkout, respons data yang datang tidak berurutan, transisi halaman, penghapusan media yang ditolak database, penyimpanan isian checkout, pergantian negara, serta pesanan berhasil dan gagal. Pemeriksaan sintaks JavaScript halaman juga termasuk di dalamnya. Tidak ada tahap build atau linter yang dikonfigurasi karena situs ini statis.
@@ -80,9 +90,10 @@ Pengujian konkurensi juga memakai database test **kosong** tersendiri:
 node tests/orders-concurrency.cjs x_concurrency_test
 node tests/site-concurrency.cjs x_site_concurrency_test
 node tests/media-cleanup.cjs x_media_cleanup_test
+node tests/record-concurrency.cjs x_record_concurrency_test
 ```
 
-Gunakan database kosong tersendiri untuk masing-masing runner. Ketiganya memasang fixture/schema dan menyimpan data uji agar dua koneksi dapat saling melihat transaksi; data fixture tetap berada di database test setelah selesai. Jangan gunakan database development berisi data pengguna atau database production. Runner menolak database yang sudah memiliki tabel public/schema auth/storage. Runner Tampilan memeriksa insert pertama, merge slot berbeda, reset, update slot sama, serta rollback transaksi yang sedang ditunggu. Runner media memeriksa klaim/referensi, retry, alias URL, policy permisif tambahan, serta urutan commit/rollback antara penyimpanan referensi dan klaim/pembaruan Storage. Ini menguji metadata dan RLS lokal, bukan penghapusan byte melalui API Storage live.
+Gunakan database kosong tersendiri untuk masing-masing runner. Keempatnya memasang fixture/schema dan menyimpan data uji agar dua koneksi dapat saling melihat transaksi; data fixture tetap berada di database test setelah selesai. Jangan gunakan database development berisi data pengguna atau database production. Runner menolak database yang sudah memiliki tabel public/schema auth/storage. Runner Tampilan memeriksa insert pertama, merge slot berbeda, reset, update slot sama, serta rollback transaksi yang sedang ditunggu. Runner media memeriksa klaim/referensi, retry, alias URL, policy permisif tambahan, serta urutan commit/rollback antara penyimpanan referensi dan klaim/pembaruan Storage. Runner revisi memastikan editor kedua ditolak setelah transaksi pertama commit, dan dapat menyimpan setelah transaksi pertama rollback. Ini menguji metadata dan RLS lokal, bukan penghapusan byte melalui API Storage live.
 
 Pemeriksaan publik live juga memakai Node.js 24 dan Chrome yang sudah terpasang:
 
