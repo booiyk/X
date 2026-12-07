@@ -609,7 +609,7 @@ const ROWS=[
 ['wanita','perhiasan','Anting Rantai Perak',650000,'gem',0],['wanita','perhiasan','Gelang Perak Tebal',920000,'gem',1]
 ];
 const DEF=ROWS.map((r,i)=>({id:i,g:r[0],c:r[1],n:r[2],p:r[3],s:r[4],nw:r[5]}));
-let ITEMS=DEF,ALL=[],ARC=[],ARCHDB=null,CFG={},ORDERS=[],CAN=false,LOADED=true,SAMPLE=true;let LOADERR=false,ARCHERR=false;
+let ITEMS=DEF,ALL=[],ARC=[],ARCHDB=null,CFG={},ORDERS=[],CAN=false,LOADED=true,SAMPLE=true;let LOADERR=false,ARCHERR=false,ORDERSERR=false;
 const PM=id=>ITEMS.find(x=>String(x.id)===String(id));
 const hs=s=>[...String(s)].reduce((a,c)=>a+c.charCodeAt(0),0);
 const arr=v=>{
@@ -1216,6 +1216,7 @@ function listT(){
   return `<div class="afg">${f('heroM','Foto hero Pria')}${f('heroW','Foto hero Wanita')}${f('video','Video laptop (mp4, maks 50 MB)',1)}${f('videoM','Video khusus HP (potret 9:16, mp4)',1)}</div>`;
 }
 function listO(){
+  if(ORDERSERR)return '<p class="note" role="alert">Gagal memuat seluruh pesanan. Periksa koneksi Anda lalu muat ulang halaman.</p>';
   const shown=ORDERS.slice(0,ORDERS_SHOWN);
   return (ORDERS.length?`<div class="bar2">${daBtn('orders',ORDERS.length)}</div>${daWarn('orders',ORDERS.length)}`:'')+(ORDERS.length?shown.map(o=>{const n=o.info||{};return `<div class="ar2"><div></div><div>${esc(o.no)} · ${esc((n.fn||'')+' '+(n.ln||''))}<small>${new Date(o.ts).toLocaleString('id-ID')} · ${R(o.total||0)} · ${(o.items||[]).map(x=>esc(x.n)+' ('+esc(x.z)+') ×'+esc(x.q)).join(', ')}<br>${esc(n.address||'')}, ${esc(n.city||'')} ${esc(n.zip||'')} · ${esc(n.email||'')} · ${esc(n.phone||'')}</small></div><select data-st="${o.id}"${statusUpdates.has(o.id)?' disabled':''}>${['baru','diproses','dikirim','selesai'].map(s=>`<option${s===(statusUpdates.get(o.id)?.value||o.status)?' selected':''}>${s}</option>`).join('')}</select></div>`}).join('')+(ORDERS.length>ORDERS_SHOWN?`<p class="note">Menampilkan ${shown.length} dari ${ORDERS.length} pesanan. <button class="btn-l" data-a="moreO">Muat lagi</button></p>`:''):'<p class="note">Belum ada pesanan.</p>');
 }
@@ -1401,10 +1402,10 @@ async function setCfg(key,value){
   return epoch===authVersion?data:null;
 }
 let loadSeq=0;
-async function readCatalog(table){
+async function readCatalog(table,orderColumn='created_at',ascending=true){
   const rows=[];let total=null;
   do{
-    const result=await sb.from(table).select('*',{count:'exact'}).order('created_at').order('id').range(rows.length,rows.length+499);
+    const result=await sb.from(table).select('*',{count:'exact'}).order(orderColumn,{ascending}).order('id').range(rows.length,rows.length+499);
     if(result.error)return result;
     if(!Array.isArray(result.data)||!Number.isSafeInteger(result.count)||result.count<0
       ||(total!==null&&result.count!==total)||rows.length+result.data.length>result.count
@@ -1418,15 +1419,15 @@ async function loadAll(){
   if(!sb)return;
   const mySeq=++loadSeq;
   try{
-    const [p,a,c,o]=await Promise.all([readCatalog('products'),readCatalog('archive'),sb.from('site').select('data').eq('id','config').maybeSingle(),CAN?sb.from('orders').select('*').order('ts',{ascending:false}):Promise.resolve({data:[],error:null})]);
+    const [p,a,c,o]=await Promise.all([readCatalog('products'),readCatalog('archive'),sb.from('site').select('data').eq('id','config').maybeSingle(),CAN?readCatalog('orders','ts',false):Promise.resolve({data:[],error:null})]);
     if(mySeq!==loadSeq)return;
     if(!p.error&&Array.isArray(p.data)){ALL=p.data;LOADERR=false;if(!ALL.length){ITEMS=DEF}else{ITEMS=ALL.filter(x=>!x.hidden);if(!ITEMS.some(x=>x.g==='wanita'))ITEMS=ITEMS.concat(DEF.filter(x=>x.g==='wanita'))}}else{ITEMS=[];LOADERR=true}
     SAMPLE=ITEMS.some(x=>typeof x.id==='number');
     ARCHERR=!!a.error||!Array.isArray(a.data);
     if(!ARCHERR){ARC=a.data;ARCHDB=ARC.length?ARC:null}else{ARC=[];ARCHDB=[]}
     if(!c.error){CFG=(c.data&&c.data.data)||{};try{localStorage.setItem('x_cfg',JSON.stringify(CFG))}catch(e){}}
-    ORDERS=!o.error&&Array.isArray(o.data)?o.data:[];
-  }catch(e){if(mySeq!==loadSeq)return;ITEMS=[];LOADERR=true;SAMPLE=false;ARC=[];ARCHDB=[];ARCHERR=true;ORDERS=[]}
+    ORDERSERR=!!o.error||!Array.isArray(o.data);ORDERS=ORDERSERR?[]:o.data;
+  }catch(e){if(mySeq!==loadSeq)return;ITEMS=[];LOADERR=true;SAMPLE=false;ARC=[];ARCHDB=[];ARCHERR=true;ORDERS=[];ORDERSERR=CAN}
   LOADED=true;CFGOK=true;applyCfg();await refresh();
 }
 try{$('#cn').textContent=cart.reduce((a,c)=>a+c.q,0);$('#dsum').textContent=R(subtotal())}catch(e){}
@@ -1439,7 +1440,7 @@ function setSession(session,forget=false){
   }
   if(uid)adminOwner=uid;else if(forget)adminOwner=null;
   sessionUid=uid;CAN=!!uid;++authVersion;++loadSeq;
-  ORDERS=[];ALL=[];ITEMS=ITEMS.filter(item=>!item.hidden);statusUpdates.clear();
+  ORDERS=[];ORDERSERR=false;ALL=[];ITEMS=ITEMS.filter(item=>!item.hidden);statusUpdates.clear();
   renderAdmin();loadAll();
 }
 if(sb){

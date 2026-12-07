@@ -66,6 +66,7 @@ function boot({sdk=true,configured=true,missingConfig=false,clientError=false,st
       for(const method of ['select','order','eq','in','range','maybeSingle','delete','not','insert','upsert','update'])builder[method]=(...args)=>{
         if(['delete','insert','upsert','update'].includes(method)){query.action=method;query.value=args[0];}
         if(method==='select'){query.columns=args[0];query.exact=args[1]?.count==='exact';}
+        if(method==='order')(query.orders??=[]).push({column:args[0],ascending:args[1]?.ascending??true});
         if(method==='maybeSingle')query.single=true;
         if(method==='eq')query.filters={...query.filters,[args[0]]:args[1]};
         if(method==='in')query.in={column:args[0],values:Array.from(args[1])};
@@ -243,6 +244,57 @@ for(const problem of ['failed-page','empty-page','changed-count','duplicate-row'
   assert.equal(app.evaluate('LOADERR'),true);
   assert.deepEqual(savedItems(app.storage),saved);
   assert.equal(app.evaluate('cart.length'),1);
+});
+
+test('admin orders load all 1001 rows through short server pages in a stable order',async()=>{
+  const rows=Array.from({length:1001},(_,index)=>({id:'order-'+String(index).padStart(4,'0'),no:'ORDER-'+index,ts:Math.floor((1000-index)/2),status:'baru',items:[],info:{}}));
+  const app=boot({request:q=>{
+    if(q.table==='orders'){
+      const sorted=rows.slice().reverse().sort((a,b)=>{
+        for(const {column,ascending} of q.orders||[]){
+          if(a[column]!==b[column])return (a[column]<b[column]?-1:1)*(ascending?1:-1);
+        }
+        return 0;
+      });
+      const start=q.range?.[0]||0,end=Math.min((q.range?.[1]??999)+1,start+400);
+      return {data:sorted.slice(start,end),count:rows.length,error:null};
+    }
+    return {data:q.single?null:[],error:null};
+  }});
+  app.evaluate("CAN=true;AT='pesanan'");await app.evaluate('loadAll()');
+  assert.equal(app.evaluate('ORDERSERR'),false);
+  assert.deepEqual(JSON.parse(app.evaluate('JSON.stringify(ORDERS.map(row=>row.id))')),rows.map(row=>row.id));
+  const reads=app.calls.filter(q=>q.table==='orders');
+  assert.deepEqual(reads.map(q=>q.range[0]),[0,400,800]);assert.ok(reads.every(q=>q.exact));
+  assert.ok(reads.every(q=>JSON.stringify(q.orders)===JSON.stringify([{column:'ts',ascending:false},{column:'id',ascending:true}])));
+  assert.match(app.evaluate('ORDERS_SHOWN=1000;listO()'),/data-a="moreO"/);
+  const more=new app.Element();more.dataset.a='moreO';await app.elements.get('#admin').emit('click',more);
+  assert.match(app.elements.get('#admin').innerHTML,/ORDER-1000/);
+  assert.doesNotMatch(app.elements.get('#admin').innerHTML,/data-a="moreO"/);
+  assert.match(app.evaluate("CA='orders';listO()"),/Hapus semua 1001 data ini/);
+});
+
+for(const problem of ['failed-page','empty-page','changed-count','duplicate-row'])test(`an incomplete orders response shows an error without partial actions (${problem})`,async()=>{
+  const app=boot({request:q=>{
+    if(q.table==='orders'){
+      if(!q.range?.[0])return {data:[{id:'first',no:'FIRST'}],count:2,error:null};
+      if(problem==='failed-page')return {data:null,count:null,error:new Error('Fixture second page failed')};
+      if(problem==='empty-page')return {data:[],count:2,error:null};
+      if(problem==='changed-count')return {data:[{id:'second',no:'SECOND'}],count:3,error:null};
+      return {data:[{id:'first',no:'FIRST'}],count:2,error:null};
+    }
+    return {data:q.single?null:[],error:null};
+  }});
+  app.evaluate("CAN=true;AT='pesanan';ORDERS=[{id:'old'}];CA='orders'");await app.evaluate('loadAll()');
+  assert.equal(app.evaluate('ORDERSERR'),true);assert.equal(app.evaluate('ORDERS.length'),0);
+  const rendered=app.evaluate('listO()');
+  assert.match(rendered,/role="alert".*Gagal memuat seluruh pesanan/);
+  assert.doesNotMatch(rendered,/Belum ada pesanan|data-a="(?:delask|delall|moreO)"|data-st=/);
+});
+
+test('a genuine empty orders response remains distinct from a failed load',async()=>{
+  const app=boot();app.evaluate('CAN=true');await app.evaluate('loadAll()');
+  assert.equal(app.evaluate('ORDERSERR'),false);assert.match(app.evaluate('listO()'),/Belum ada pesanan/);
 });
 
 test('older data request cannot overwrite newer orders',async()=>{
@@ -897,6 +949,26 @@ test('an admin response from an old identity cannot repopulate the new session',
   gate.resolve({data:[{id:'private-A',no:'Private order A'}],error:null});
   await new Promise(r=>setImmediate(r));
   assert.equal(app.evaluate('ORDERS.length'),0);
+});
+
+for(const oldFails of [false,true])test(`an orders page from an old identity cannot change the new session (${oldFails})`,async()=>{
+  const gate=deferred();let oldSecondPage=false;
+  const app=boot({request:q=>{
+    if(q.table==='orders'){
+      if(app.evaluate('sessionUid')==='admin-A'){
+        if(!q.range?.[0])return {data:[{id:'private-first',no:'Private first'}],count:2,error:null};
+        oldSecondPage=true;return gate.promise;
+      }
+      return {data:[{id:'current',no:'Current order'}],count:1,error:null};
+    }
+    return {data:q.single?null:[],error:null};
+  }});
+  app.evaluate("setSession({user:{id:'admin-A'}})");await waitFor(()=>oldSecondPage);
+  app.evaluate("setSession({user:{id:'admin-B'}})");await waitFor(()=>app.evaluate("ORDERS[0]?.id==='current'"));
+  gate.resolve(oldFails?{data:null,error:new Error('Old identity read failed')}:{data:[{id:'private-second',no:'Private second'}],count:2,error:null});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(app.evaluate('ORDERS.length'),1);assert.equal(app.evaluate('ORDERS[0].id'),'current');
+  assert.equal(app.evaluate('ORDERSERR'),false);assert.doesNotMatch(app.evaluate('listO()'),/Private/);
 });
 
 test('a save response after switching account does not reveal the previous draft',async()=>{

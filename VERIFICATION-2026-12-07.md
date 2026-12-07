@@ -1,5 +1,25 @@
 # Verifikasi ulang X — 7 Desember 2026
 
+## Kesiapan schema live, policy, dan seluruh pesanan admin
+
+Pemeriksaan publik ditambah dua HEAD untuk kolom `revision` tanpa mengambil baris produk/arsip. Probe live menghasilkan **400** pada keduanya, sedangkan kontrol HEAD `id` dengan limit yang sama menghasilkan **200**. GET produk/arsip/Tampilan dan beranda tetap **200**, form login tersedia, **0 exception browser**, dan tidak ada request tulis. Alat pemeriksaan sekarang menolak hasil tidak kompatibel ini; respons publik biasa yang berhasil belum membuktikan editor siap menyimpan. Kolom belum tersedia melalui schema API live; penyebab pemasangan migrasi/cache perlu diperiksa melalui akses Supabase administratif. Tidak ada perubahan database live dilakukan.
+
+Readiness lama juga direproduksi memberi **56 status benar** setelah policy fixture membuka pesanan ke publik atau fungsi admin diganti menjadi selalu benar. Readiness terbaru mempunyai **73 pemeriksaan**: definisi/role/perintah policy publik, policy permisif tambahan yang berlaku bagi role aplikasi, template fungsi admin yang dikenal dengan email khusus, serta role tanpa superuser/BYPASSRLS ikut diperiksa. Definisi kustom yang tidak dikenal ditandai untuk ditinjau dan tidak diubah. Pengujian ini tidak membuktikan adanya kebocoran di situs live.
+
+Daftar admin sebelumnya hanya mengambil satu respons pesanan sehingga baris melewati batas API tidak tersedia dan jumlah pada konfirmasi Hapus semua terlalu kecil. Pembacaan kini memakai seluruh halaman, jumlah pasti, serta urutan `ts DESC`/ID. Halaman gagal, jumlah berubah, halaman kosong sebelum selesai, atau ID berulang menghasilkan alert tanpa data parsial/aksi massal. Respons sesi lama tetap diabaikan.
+
+| Pemeriksaan putaran ini | Hasil aktual |
+| --- | --- |
+| JavaScript/DOM/backend fixture | **166/166 lulus**: 148 storefront dan 18 draft/keranjang. Delapan regresi baru mencakup 1.001 pesanan dengan batas respons 400, kegagalan halaman, perubahan jumlah, duplikasi, pemulihan, dan pergantian sesi. |
+| Chrome native + backend fixture localhost | **13/13 lulus**, termasuk seluruh 1.001 pesanan dapat ditampilkan, jumlah konfirmasi benar, dan kegagalan halaman menutup aksi parsial. |
+| Alat pemeriksaan live dengan Chrome/fixture localhost | **3/3 lulus**: HEAD 200 diterima, HEAD 400 ditolak meski GET normal, dan POST/PUT/PATCH/DELETE diblokir sebelum mencapai server sekaligus membuat verifikasi gagal. OPTIONS dijawab lokal. |
+| Integrasi PostgreSQL 17.12 | **114/114 lulus**, termasuk 36 regresi/acceptance tambahan untuk readiness dan pemasangan migrasi berulang. Schema lengkap memberi **73 status benar**; file readiness asli pada database kosong memberi **73 status salah** tanpa error. |
+| Statis | Sintaks runner/inline JavaScript dan `git diff --check` lulus; build/linter tidak tersedia. |
+
+SHA-256 HTML fixture Chrome: `c86b43441ec55e3694ca21f465bd7c4381fae40f12ae42adfc185e2f3b168d1b`. Pengujian tulis hanya memakai fixture lokal, tanpa project Supabase baru. Runner SQL memakai transaksi ROLLBACK. Suite konkurensi/trigger/media PostgreSQL dari putaran sebelumnya tidak diulang karena fungsi database tidak berubah. Proses serta direktori sementara sendiri dihentikan/dibersihkan setelah verifikasi.
+
+**Yang tersisa di Supabase:** terapkan atau periksa [migrasi revisi editor](migrations/20261207_record_revisions.sql) pada project yang digunakan situs, muat ulang schema API, jalankan [readiness terbaru](migrations/20261207_verify_readiness.sql), lalu ulangi runner live. Migrasi sebelumnya di README tetap berlaku. Tidak ada login, unggah, checkout, atau perubahan data production pada putaran ini; keberhasilan operasi tersebut belum dapat diklaim.
+
 ## Keranjang yang dikosongkan dan pergantian video
 
 Dua reproduksi tambahan diperbaiki. Menghapus key `x_cart` lalu menambah produk atau menekan tombol jumlah sebelum event storage diterima sebelumnya dapat mengembalikan barang lama. Mutasi sekarang memakai keranjang kosong jika key sudah hilang, tetap mempertahankan penanda pengurangan pesanan, dan berhenti apabila pembacaan penyimpanan gagal atau datanya rusak.

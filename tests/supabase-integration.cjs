@@ -43,6 +43,50 @@ function buildSQL(){
   for(const role of ['anon','authenticated'])for(const signature of ['public.media_url_path(text)','public.media_reference_paths(text,jsonb)']){
     assert.ok(readiness.includes(`('${role}','${signature}',false)`),'Kesiapan memeriksa penolakan helper media: '+role+' '+signature);
   }
+  const policyRegressions=[
+    ['alter policy "baca produk anon" on public.products using (true);','policy:public.products.baca produk anon','produk tersembunyi terbuka'],
+    ['alter policy "baca produk admin" on public.products using (true);','policy:public.products.baca produk admin','produk admin terbuka bagi nonadmin'],
+    ['alter policy "admin produk" on public.products with check (true);','policy:public.products.admin produk','tulis produk melewati admin'],
+    ['alter policy "baca arsip" on public.archive using (false);','policy:public.archive.baca arsip','baca arsip tidak sesuai'],
+    ['alter policy "admin arsip" on public.archive using (true);','policy:public.archive.admin arsip','tulis arsip melewati admin'],
+    ['alter policy "baca tampilan" on public.site using (false);','policy:public.site.baca tampilan','baca tampilan tidak sesuai'],
+    ['alter policy "pembeli buat pesanan" on public.orders with check (false);','policy:public.orders.pembeli buat pesanan','buat pesanan tidak sesuai'],
+    ['alter policy "admin pesanan" on public.orders using (true);','policy:public.orders.admin pesanan','baca pesanan terbuka bagi nonadmin'],
+    ['alter policy "audit tulis" on public.audit_log with check (true);','policy:public.audit_log.audit tulis','tulis audit melewati admin'],
+    ['alter policy "audit baca" on public.audit_log using (true);','policy:public.audit_log.audit baca','baca audit terbuka bagi nonadmin'],
+    ['alter policy "admin pesanan" on public.orders to anon,authenticated;','policy:public.orders.admin pesanan','role policy berubah'],
+    ['drop policy "audit tulis" on public.audit_log; create policy "audit tulis" on public.audit_log for all to authenticated using (public.is_admin()) with check (public.is_admin());','policy:public.audit_log.audit tulis','perintah policy berubah'],
+    ['drop policy "baca arsip" on public.archive; create policy "baca arsip" on public.archive as restrictive for select using (true);','policy:public.archive.baca arsip','jenis policy berubah'],
+    ['drop policy "baca produk admin" on public.products;','policy:public.products.baca produk admin','policy wajib hilang'],
+    ...['products','archive','site','orders','audit_log'].map(table=>[
+      `create policy "fixture unexpected" on public.${table} for select to anon using (true);`,
+      `policy:public.${table}.unexpected_permissive_closed`,`policy tambahan membuka ${table} bagi anon`
+    ]),
+    ['create policy "fixture authenticated" on public.orders for select to authenticated using (true);','policy:public.orders.unexpected_permissive_closed','policy tambahan membuka pesanan bagi authenticated'],
+    ['create policy "fixture public" on public.audit_log for select using (true);','policy:public.audit_log.unexpected_permissive_closed','policy tambahan berlaku bagi PUBLIC'],
+    ['create role readiness_reader; grant readiness_reader to anon; create policy "fixture inherited" on public.orders for select to readiness_reader using (true);','policy:public.orders.unexpected_permissive_closed','policy role turunan membuka pesanan'],
+    ['alter policy "media cleanup delete guard" on storage.objects using (true);','policy:storage.objects.media cleanup delete guard','guard Storage dilonggarkan'],
+    ['alter role anon bypassrls;','role:anon.rls_enforced','anon melewati RLS'],
+    ['alter role authenticated superuser;','role:authenticated.rls_enforced','authenticated menjadi superuser']
+  ].map(([change,check,label])=>`savepoint readiness_policy;
+${change}
+select pg_temp.check_result((select not ready from pg_temp.readiness() where check_name='${check}'),'kesiapan mendeteksi ${label}');
+rollback to savepoint readiness_policy;
+release savepoint readiness_policy;`).join('\n');
+  const adminRegressions=[
+    ['select true;','sql security definer stable','admin selalu true'],
+    ["select exists(select 1 from auth.users where id=auth.uid() and email='custom@example.invalid') or true;",'sql security definer stable','kondisi admin dilewati'],
+    ["select exists(select 1 from auth.users where id=auth.uid() and email='custom@example.invalid'); select true;",'sql security definer stable','statement tambahan pada admin'],
+    ["select auth.uid() is not null;",'sql security definer stable','definisi admin kustom belum ditinjau'],
+    ["begin return true; end;",'plpgsql security definer stable','bahasa fungsi admin berubah'],
+    ["select exists(select 1 from auth.users where id=auth.uid() and email='custom@example.invalid');",'sql security invoker stable','fungsi admin bukan security definer'],
+    ["select exists(select 1 from auth.users where id=auth.uid() and email='custom@example.invalid');",'sql security definer volatile','volatilitas fungsi admin berubah'],
+    ["select exists(select 1 from auth.users where id=auth.uid() and email='custom@example.invalid');",'sql security definer stable set search_path=public,pg_catalog','search_path admin belum ditinjau']
+  ].map(([body,attributes,label])=>`savepoint readiness_admin;
+create or replace function public.is_admin() returns boolean language ${attributes} as $admin_fixture$${body}$admin_fixture$;
+select pg_temp.check_result((select not ready from pg_temp.readiness() where check_name='admin:definition_matches'),'kesiapan mendeteksi ${label}');
+rollback to savepoint readiness_admin;
+release savepoint readiness_admin;`).join('\n');
   const payload=JSON.stringify({no:'TEST-RPC',items:[{id:'public',n:'Nama palsu',p:1,z:'M',q:1}],ship:25000,total:125000,info:customerInfo});
   return `begin;
 do $$ begin
@@ -92,8 +136,28 @@ do $$ begin
 end $$;
 set local search_path = pg_catalog;
 create temporary table test_readiness as ${readinessQuery}
+create function pg_temp.readiness() returns table(check_name text,ready boolean)
+language sql set search_path=pg_catalog as $readiness$${readinessQuery}$readiness$;
 set local search_path = public;
-select pg_temp.check_result((select count(*)=56 and bool_and(ready) from test_readiness),'56 pemeriksaan metadata menyatakan skema terbaru siap');
+select pg_temp.check_result((select count(*)=73 and bool_and(ready) from test_readiness),'73 pemeriksaan metadata menyatakan skema terbaru siap');
+${policyRegressions}
+${adminRegressions}
+savepoint readiness_custom;
+create or replace function public.is_admin() returns boolean language sql security definer stable as $custom_admin$
+select exists(select 1 from auth.users where id=auth.uid() and email='admin''custom@example.invalid');
+$custom_admin$;
+select pg_temp.check_result((select ready from pg_temp.readiness() where check_name='admin:definition_matches'),'template admin menerima literal email khusus dengan apostrof');
+rollback to savepoint readiness_custom;
+release savepoint readiness_custom;
+savepoint readiness_other_bucket;
+create policy "fixture other bucket" on storage.objects for all to anon using (bucket_id='fixture-other') with check (bucket_id='fixture-other');
+create policy "fixture restrictive" on public.orders as restrictive for select to anon using (false);
+create role readiness_unrelated;
+create policy "fixture unrelated role" on public.orders for select to readiness_unrelated using (true);
+select pg_temp.check_result((select count(*)=73 and bool_and(ready) from pg_temp.readiness()),'policy bucket lain dan policy tanpa perluasan akses aplikasi tetap diterima');
+rollback to savepoint readiness_other_bucket;
+release savepoint readiness_other_bucket;
+select pg_temp.check_result((select count(*)=73 and bool_and(ready) from pg_temp.readiness()),'seluruh fixture policy dan admin dipulihkan sesudah regresi');
 set local role anon;
 select pg_temp.check_result((select count(*)=1 from public.products),'anon hanya membaca produk publik');
 select pg_temp.check_result((select public.place_order('10000000-0000-0000-0000-000000000001',payload) = jsonb_build_object('no','TEST-RPC') from test_payload),'RPC hanya mengembalikan nomor');
@@ -303,7 +367,7 @@ select pg_temp.check_result((select admin_definition=pg_get_functiondef('public.
 set local search_path = pg_catalog;
 create temporary table revision_readiness as ${readinessQuery}
 set local search_path = public;
-select pg_temp.check_result((select count(*)=56 and bool_and(ready) from revision_readiness),'56 pemeriksaan metadata siap setelah migrasi revisi ulang');
+select pg_temp.check_result((select count(*)=73 and bool_and(ready) from revision_readiness),'73 pemeriksaan metadata siap setelah migrasi revisi ulang');
 rollback;
 `;
 }

@@ -85,6 +85,38 @@ with expected_functions(signature,body_hash,definer,volatility,return_type,retur
   select 'execute:' || e.role_name || ':' || e.signature as check_name,
     coalesce(has_function_privilege(to_regrole(e.role_name),to_regprocedure(e.signature),'EXECUTE')=e.allowed,false) as ready
   from expected_permissions e
+), expected_public_policies(table_name,policy_name,roles,command,using_expression,check_expression) as (
+  values
+    ('public.products','baca produk anon',array['anon','authenticated'],'r','(hidden=false)',null),
+    ('public.products','baca produk admin',array['authenticated'],'r','public.is_admin()',null),
+    ('public.products','admin produk',array['authenticated'],'*','public.is_admin()','public.is_admin()'),
+    ('public.archive','baca arsip',array['public'],'r','true',null),
+    ('public.archive','admin arsip',array['authenticated'],'*','public.is_admin()','public.is_admin()'),
+    ('public.site','baca tampilan',array['public'],'r','true',null),
+    ('public.orders','pembeli buat pesanan',array['anon','authenticated'],'a',null,'true'),
+    ('public.orders','admin pesanan',array['authenticated'],'*','public.is_admin()','public.is_admin()'),
+    ('public.audit_log','audit tulis',array['authenticated'],'a',null,'public.is_admin()'),
+    ('public.audit_log','audit baca',array['authenticated'],'r','public.is_admin()',null)
+), public_policy_checks as (
+  select 'policy:' || e.table_name || '.' || e.policy_name as check_name,
+    coalesce(p.polpermissive and p.polcmd::text=e.command
+      and array(select case when role_id=0 then 'public' else pg_get_userbyid(role_id)::text end
+        from unnest(p.polroles) role_id order by 1)=e.roles
+      and regexp_replace(pg_get_expr(p.polqual,p.polrelid),'[[:space:]]','','g') is not distinct from e.using_expression
+      and regexp_replace(pg_get_expr(p.polwithcheck,p.polrelid),'[[:space:]]','','g') is not distinct from e.check_expression,false) as ready
+  from expected_public_policies e left join pg_policy p
+    on p.polrelid=to_regclass(e.table_name) and p.polname=e.policy_name
+), unexpected_public_policy_checks as (
+  select 'policy:' || e.table_name || '.unexpected_permissive_closed' as check_name,
+    to_regclass(e.table_name) is not null and not exists (
+      select 1 from pg_policy p where p.polrelid=to_regclass(e.table_name) and p.polpermissive
+        and exists(select 1 from unnest(p.polroles) role_id where case when role_id=0 then true
+          else pg_has_role(to_regrole('anon'),role_id,'USAGE')
+            or pg_has_role(to_regrole('authenticated'),role_id,'USAGE') end)
+        and not exists(select 1 from expected_public_policies known
+          where known.table_name=e.table_name and known.policy_name=p.polname)
+    ) as ready
+  from (select distinct table_name from expected_public_policies) e
 ), expected_policies(policy_name,command,using_expression,check_expression) as (
   values
     ('media cleanup insert guard','a',null,'public.media_storage_allowed(bucket_id,name,false)'),
@@ -97,12 +129,29 @@ with expected_functions(signature,body_hash,definer,volatility,return_type,retur
       and regexp_replace(pg_get_expr(p.polwithcheck,p.polrelid),'[[:space:]]','','g') is not distinct from e.check_expression,false) as ready
   from expected_policies e left join pg_policy p
     on p.polrelid=to_regclass('storage.objects') and p.polname=e.policy_name
+), admin_check as (
+  select 'admin:definition_matches' as check_name,
+    coalesce(p.prolang=(select oid from pg_language where lanname='sql')
+      and p.prokind='f' and p.prosecdef and p.provolatile='s'
+      and p.prorettype=to_regtype('boolean') and not p.proretset and p.pronargs=0
+      and (p.proconfig is null or p.proconfig=array['search_path=""']::text[]
+        or p.proconfig=array['search_path=pg_catalog']::text[])
+      -- Hanya template allowlist yang dikenal; definisi kustom lain perlu ditinjau.
+      and p.prosrc ~* $admin_body$^[[:space:]]*select[[:space:]]+exists[[:space:]]*\([[:space:]]*select[[:space:]]+1[[:space:]]+from[[:space:]]+auth\.users[[:space:]]+where[[:space:]]+id[[:space:]]*=[[:space:]]*auth\.uid[[:space:]]*\([[:space:]]*\)[[:space:]]+and[[:space:]]+email[[:space:]]*=[[:space:]]*'([^'\\]|'')+'[[:blank:]]*(--[^\r\n]*[\r\n])?[[:space:]]*\)[[:space:]]*;?[[:space:]]*$$admin_body$,false) as ready
+  from (select to_regprocedure('public.is_admin()') as oid) expected
+  left join pg_proc p on p.oid=expected.oid
+), role_checks as (
+  select 'role:' || e.role_name || '.rls_enforced' as check_name,
+    coalesce(not r.rolsuper and not r.rolbypassrls,false) as ready
+  from (values ('anon'),('authenticated')) e(role_name)
+  left join pg_roles r on r.rolname=e.role_name
 ), checks as (
   select * from function_checks union all select * from table_checks
   union all select * from column_checks
   union all select * from trigger_checks union all select * from permission_checks
   union all select * from policy_checks
-  union all select 'admin:definition_exists',to_regprocedure('public.is_admin()') is not null
+  union all select * from public_policy_checks union all select * from unexpected_public_policy_checks
+  union all select * from admin_check union all select * from role_checks
   union all select 'policy:site_direct_writes_closed',
     to_regclass('public.site') is not null and not exists (
       select 1 from pg_policy where polrelid=to_regclass('public.site')

@@ -7,13 +7,14 @@ const {join,resolve} = require('node:path');
 const {CDP,until} = require('./browser-concurrency.cjs');
 
 // Hanya pembacaan publik; profil terpisah tidak memakai sesi atau kredensial admin.
-const site=new URL('https://x-official.vercel.app/');
-const chrome=process.argv[2]||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const defaultSite='https://x-official.vercel.app/';
+const defaultChrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const inlineScript=html=>html.match(/<script>([\s\S]*?)<\/script>/)?.[1]||'';
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
-async function main(){
+async function main({siteURL=defaultSite,chrome=defaultChrome}={}){
+  const site=new URL(siteURL);
   assert.equal(typeof WebSocket,'function','Use Node.js 24 with native WebSocket');
   assert.ok(existsSync(chrome),'Pass the path of an already installed Chrome');
   const localHTML=readFileSync(join(resolve(__dirname,'..'),'index.html'),'utf8');
@@ -76,6 +77,15 @@ async function main(){
     const body=await send('Network.getResponseBody',{requestId:rootRequest});
     const deployedHTML=body.base64Encoded?Buffer.from(body.body,'base64').toString('utf8'):body.body;
     await until(()=>publicResponses.size===3,'public products, archive, and site GET responses');
+    const revisionColumns=await evaluate(`(async()=>{
+      if(!window.supabase||!window.X_CONFIG)return null;
+      const client=window.supabase.createClient(window.X_CONFIG.SUPABASE_URL,window.X_CONFIG.SUPABASE_ANON_KEY,
+        {auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+      return Object.fromEntries(await Promise.all(['products','archive'].map(async table=>{
+        const result=await client.from(table).select('revision',{head:true}).limit(0);
+        return [table,{status:result.status,available:!result.error&&result.status===200}];
+      })));
+    })()`);
     await send('Page.navigate',{url:new URL('admin',site).href});
     await until(()=>evaluate('!!document.querySelector("#lg input[name=email][type=email]")&&!!document.querySelector("#lg input[name=password][type=password]")'),'public admin login form');
     const result={
@@ -88,6 +98,8 @@ async function main(){
       localInlineSha256:digest(inlineScript(localHTML)),
       inlineMatches:inlineScript(deployedHTML)===inlineScript(localHTML),
       publicGETStatus:Object.fromEntries([...publicResponses].sort(([a],[b])=>a.localeCompare(b))),
+      publicRevisionColumns:revisionColumns,
+      publicSchemaCompatible:!!revisionColumns&&Object.values(revisionColumns).every(column=>column.available),
       adminLoginFieldsPresent:true,
       blockedNonReadRequests,
       preflightsHandledLocally:localPreflights,
@@ -98,7 +110,10 @@ async function main(){
     console.log(JSON.stringify(result,null,2));
     assert.equal(rootStatus,200,'Public document must respond 200');
     for(const status of publicResponses.values())assert.equal(status,200,'Public backend GET must respond 200');
+    assert.ok(result.publicSchemaCompatible,'Product/archive revision columns must be available; apply or check the record revision migration');
+    assert.equal(blockedNonReadRequests,0,'Public verification must not attempt write requests');
     assert.equal(runtimeExceptionCount,0,'Public pages must have no uncaught browser exceptions');
+    return result;
   }finally{
     if(browser){await browser.send('Browser.close').catch(()=>{});browser.socket.close();}
     if(child&&!childExited){child.kill('SIGTERM');await Promise.race([new Promise(resolve=>child.once('exit',resolve)),delay(3000)]);if(!childExited){child.kill('SIGKILL');await new Promise(resolve=>child.once('exit',resolve));}}
@@ -107,4 +122,5 @@ async function main(){
   }
 }
 
-if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1;});
+module.exports={main};
+if(require.main===module)main({chrome:process.argv[2]||defaultChrome}).catch(error=>{console.error(error.message);process.exitCode=1;});

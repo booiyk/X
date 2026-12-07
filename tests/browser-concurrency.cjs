@@ -54,6 +54,7 @@ window.supabase={createClient(){
       for(const name of ['select','order','eq','in','range','maybeSingle','insert','upsert','update','delete','not'])builder[name]=(...args)=>{
         if(['insert','upsert','update','delete'].includes(name)){query.action=name;query.value=args[0]}
         if(name==='select'){query.columns=args[0];query.exact=args[1]?.count==='exact';}
+        if(name==='order')(query.orders??=[]).push({column:args[0],ascending:args[1]?.ascending??true});
         if(name==='maybeSingle')query.single=true;
         if(name==='eq')query.filters={...query.filters,[args[0]]:args[1]};
         if(name==='in')query.in={column:args[0],values:args[1]};
@@ -84,7 +85,7 @@ function fixtureHTML(){
   return original.replace(/<script\b[^>]*\bsrc=[^>]*>[\s\S]*?<\/script>/gi,'').replace(match[0],'<script>'+fixtureScript()+script+'</script>');
 }
 
-function newState(){return {products:structuredClone(products),archive:[],recordWrites:[],orders:new Map(),orderCalls:[],config:{},configWrites:[],uploads:[],failUploadSuffix:null,waitingOrders:[],holdOrders:false,waitingConfig:[],holdFirstConfig:false,directConfigWrites:0,cleanupResult:{claimed:[],retained:[]},cleanupCalls:[],removals:[]};}
+function newState(){return {products:structuredClone(products),archive:[],recordWrites:[],orders:new Map(),orderCalls:[],adminOrders:[],orderReads:[],failOrdersPage:null,config:{},configWrites:[],uploads:[],failUploadSuffix:null,waitingOrders:[],holdOrders:false,waitingConfig:[],holdFirstConfig:false,directConfigWrites:0,cleanupResult:{claimed:[],retained:[]},cleanupCalls:[],removals:[]};}
 
 async function main(){
   assert.equal(typeof WebSocket,'function','Use Node.js with native WebSocket (Node 24 recommended)');
@@ -131,10 +132,22 @@ async function main(){
           }
           else throw new Error('Unexpected fixture record write: '+query.action);
         }
+        else if(query.table==='orders'&&query.action==='select'){
+          state.orderReads.push(query);
+          const start=query.range?.[0]||0,end=Math.min((query.range?.[1]??999)+1,start+400);
+          if(start===state.failOrdersPage)result.error={message:'Fixture orders page refused'};
+          else{
+            const rows=state.adminOrders.slice().sort((a,b)=>{
+              for(const {column,ascending} of query.orders||[]){if(a[column]!==b[column])return (a[column]<b[column]?-1:1)*(ascending?1:-1);}
+              return 0;
+            });
+            result.data=rows.slice(start,end);if(query.exact)result.count=rows.length;
+          }
+        }
         else if(query.table==='site'&&query.action!=='select'){++state.directConfigWrites;result.error={message:'Direct config writes refused'};}
         else if(query.table==='site')result.data=query.single?{id:'config',data:{...state.config}}:[{id:'config',data:{...state.config}}];
         else result.data=[];
-        if(query.exact)result.count??=result.data.length;
+        if(query.exact&&!result.error)result.count??=result.data.length;
         res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(result));return;
       }
       if(req.url?.split('?')[0]==='/'){
@@ -374,6 +387,25 @@ async function main(){
       assert.equal(await other.app('ED.revision'),'11111111-1111-4111-8111-111111111111');
       assert.equal(state.recordWrites.length,2);
       assert.ok(state.recordWrites.every(query=>query.action==='update'&&query.filters.revision==='11111111-1111-4111-8111-111111111111'));
+    });
+    await scenario('admin reaches every paginated order and sees a failed page without partial bulk actions',async contextId=>{
+      state.adminOrders=Array.from({length:1001},(_,index)=>({id:'order-'+String(index).padStart(4,'0'),no:'ORDER-'+index,ts:Math.floor((1000-index)/2),status:'baru',items:[],info:{}})).reverse();
+      const tab=await page(contextId);
+      await tab.app("setSession({user:{id:'browser-admin'}});AT='pesanan';location.hash='#/admin';route(true)");
+      await until(()=>tab.app('ORDERS.length===1001'),'all order pages loaded');
+      assert.deepEqual(state.orderReads.map(query=>query.range),[[0,499],[400,899],[800,1299]]);
+      assert.ok(state.orderReads.every(query=>query.exact&&JSON.stringify(query.orders)===JSON.stringify([{column:'ts',ascending:false},{column:'id',ascending:true}])));
+      assert.equal(await tab.evaluate('document.querySelectorAll("#admin [data-st]").length'),50);
+      await tab.evaluate('for(let i=0;i<21;i++){const more=document.querySelector("#admin [data-a=moreO]");if(!more)break;more.click()}');
+      assert.equal(await tab.evaluate('document.querySelectorAll("#admin [data-st]").length'),1001);
+      assert.equal(await tab.evaluate('document.querySelector("#admin [data-st=order-1000]")!==null'),true);
+      assert.equal(await tab.evaluate('document.querySelector("#admin [data-a=moreO]")'),null);
+      await tab.evaluate('document.querySelector("#admin [data-a=delask]").click()');
+      assert.equal(await tab.evaluate('document.querySelector("#admin").textContent.includes("Hapus semua 1001 data ini")'),true);
+      state.failOrdersPage=400;await tab.app('loadAll()');
+      assert.equal(await tab.evaluate('document.querySelector("#admin [role=alert]").textContent.includes("Gagal memuat seluruh pesanan")'),true);
+      assert.equal(await tab.evaluate('document.querySelector("#admin [data-st],#admin [data-a=delask],#admin [data-a=delall],#admin [data-a=moreO]")'),null);
+      assert.equal(await tab.app('ORDERS.length'),0);
     });
     await scenario('old receipt does not confirm a new purchase without sending it',async contextId=>{
       const first=await page(contextId),other=await page(contextId);

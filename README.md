@@ -24,7 +24,7 @@ Pesanan checkout disimpan di Supabase; pembayaran dikonfirmasi manual dan belum 
 - `migrations/20261207_order_rate_lock.sql` — penguncian batas pesanan tanpa mengganti pengaturan admin
 - `migrations/20261207_safe_media_cleanup.sql` — penjagaan referensi dan penghapusan media
 - `migrations/20261207_record_revisions.sql` — token revisi untuk mendeteksi konflik editor
-- `migrations/20261207_verify_readiness.sql` — 56 pemeriksaan metadata tanpa membaca data pengguna
+- `migrations/20261207_verify_readiness.sql` — 73 pemeriksaan metadata tanpa membaca data pengguna
 
 ## Memperbarui instalasi yang sudah ada
 
@@ -34,7 +34,9 @@ Untuk database yang sudah memakai schema X, jalankan file berikut secara berurut
 2. [Migrasi Tampilan](migrations/20261207_atomic_site_config.sql).
 3. [Migrasi pembersihan media](migrations/20261207_safe_media_cleanup.sql).
 4. [Migrasi revisi editor](migrations/20261207_record_revisions.sql).
-5. [Pemeriksaan kesiapan](migrations/20261207_verify_readiness.sql): hasilnya harus **56 baris dengan `ready = true`**. Hasil `false` juga dapat menunjukkan definisi kustom; tinjau penyebabnya sebelum mengganti fungsi.
+5. [Pemeriksaan kesiapan](migrations/20261207_verify_readiness.sql): hasilnya harus **73 baris dengan `ready = true`**. Hasil `false` juga dapat menunjukkan definisi kustom; tinjau penyebabnya sebelum mengganti fungsi.
+
+Pemeriksaan ini memvalidasi definisi dan role policy produk/arsip/Tampilan/pesanan/audit, menandai policy permisif tambahan yang berlaku bagi pengunjung atau akun login, serta memeriksa role yang dapat melewati RLS. Template `is_admin()` yang dikenal menerima email admin khusus; implementasi lain menghasilkan `admin:definition_matches = false` untuk ditinjau tanpa diubah. Status hijau tidak membuktikan email sesuai akun sebenarnya, MFA, seluruh konfigurasi layanan, atau operasi admin live.
 
 Keempat migrasi dapat dijalankan ulang dan mempertahankan data serta fungsi/email admin yang sudah terpasang. Migrasi pesanan mempertahankan trigger dan hak akses fungsi lama. Migrasi Tampilan menambahkan RPC `admin_set_site` serta menolak penulisan langsung seluruh konfigurasi dari client lama. Migrasi media membatasi penghapusan Storage pada file yang sudah diklaim server dan mencegah editor lama memakai kembali nama tersebut. Migrasi revisi menambahkan kolom UUID `revision` pada produk/arsip dan menggantinya melalui trigger setiap kali baris ditulis. Pemasangan baru tetap memakai `supabase.sql`; jangan menjalankan ulang schema penuh dengan email admin bawaan pada instalasi yang sudah disesuaikan.
 
@@ -43,6 +45,8 @@ Setelah migrasi berhasil, muat ulang seluruh tab dashboard. RPC yang belum terpa
 Editor produk/arsip kini menyimpan hanya jika token revisi masih cocok. Jika baris berubah atau dihapus oleh editor lain, simpan ditolak dan draft tetap tersedia untuk diperiksa; buka ulang editor untuk mengambil versi terbaru. Produk baru memakai insert dengan ID UUID sehingga tidak mengganti produk yang kebetulan memiliki ID sama. Tanpa migrasi revisi, penyimpanan menampilkan instruksi penerapan SQL. Semua tab admin harus dimuat ulang agar memakai pemeriksaan revisi ini.
 
 Produk dan arsip dibaca per halaman dengan jumlah total yang diperiksa. Jika halaman berikutnya gagal atau total berubah selama pemuatan, katalog menampilkan kegagalan tanpa menghapus keranjang. Barang yang tidak termuat dapat dihapus sendiri lewat tombol **Hapus** di drawer. Verifikasi checkout hanya meminta ID produk yang sedang dipesan.
+
+Daftar pesanan admin juga membaca seluruh halaman dengan urutan waktu terbaru lalu ID. Tombol **Muat lagi** menampilkan data yang sudah diperoleh tanpa terpotong batas respons API. Kegagalan halaman atau perubahan jumlah selama pemuatan menampilkan error dan menyembunyikan aksi pesanan serta **Hapus semua**, sehingga data parsial tidak dianggap daftar lengkap.
 
 Perubahan keranjang membaca penyimpanan terbaru di dalam Web Lock. Key yang sudah dihapus dianggap keranjang kosong, termasuk saat event dari tab lain belum diterima; menambah barang atau menekan tombol jumlah pada drawer lama tidak mengembalikan isi yang sudah dibuang. Data rusak atau kegagalan membaca penyimpanan tetap menghentikan perubahan.
 
@@ -105,7 +109,15 @@ Pemeriksaan publik live juga memakai Node.js 24 dan Chrome yang sudah terpasang:
 node tests/live-readiness.cjs
 ```
 
-Runner hanya mengizinkan GET/HEAD, memeriksa status pembacaan publik dan keberadaan form login, serta membandingkan hash HTML dengan source lokal. Ia tidak login, membaca nilai kredensial, mengunggah media, atau membuat pesanan. Hash yang berbeda dapat berarti perubahan lokal belum dirilis; pemeriksaan ini tidak membuktikan migrasi database sudah terpasang.
+Runner hanya mengizinkan GET/HEAD, memeriksa status pembacaan publik dan keberadaan form login, serta membandingkan hash HTML dengan source lokal. Dua HEAD tambahan memeriksa ketersediaan kolom `revision` tanpa mengambil baris produk/arsip. Kolom yang tidak tersedia atau percobaan request tulis membuat runner gagal; OPTIONS dijawab lokal. Ia tidak login, membaca nilai kredensial, mengunggah media, atau membuat pesanan. Hash yang berbeda dapat berarti perubahan lokal belum dirilis; kolom yang tersedia belum membuktikan trigger, policy, atau seluruh migrasi benar.
+
+Pengujian alat pemeriksaan tersebut memakai Chrome dan server fixture localhost:
+
+```sh
+node --test tests/live-readiness.test.cjs
+```
+
+Pada pemeriksaan 7 Desember 2026, HEAD kolom `id` produk/arsip berhasil **200**, sedangkan HEAD `revision` ditolak **400**. Schema API live belum kompatibel dengan editor revisi. Jalankan atau periksa migrasi revisi pada project Supabase yang dipakai situs, termasuk pemuatan ulang schema API, lalu ulangi pemeriksaan 73 kondisi dan runner live. Perubahan ini tidak dijalankan otomatis oleh commit/push.
 
 Hasil putaran terbaru dicatat di [laporan verifikasi](VERIFICATION-2026-12-07.md). Pengujian JavaScript mencakup pergantian UID, respons admin terlambat, penguncian status setelah render ulang, dua tab berbagi storage, kegagalan penyimpanan konfirmasi/keranjang, checkout baru setelah pesanan lama, serta penyimpanan Tampilan melalui RPC. Pengujian PostgreSQL memakai database test terpisah; pengujian browser memakai backend fixture localhost dan mencakup profil browser yang terisolasi untuk Tampilan.
 
