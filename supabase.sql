@@ -140,6 +140,7 @@ end $$;
 -- - items harus array JSONB; tiap item punya id/n/z dan q integer > 0
 -- - tiap id harus ada di products dan tidak hidden; total dihitung ulang
 --   dari harga produk di DB + ongkir (ongkir hanya 25000 atau 60000)
+-- - ukuran wajib tersedia di produk dan tidak tercatat habis
 -- - rate limit: tolak bila sudah ada 20 pesanan dalam 60 detik terakhir
 -- Fungsi ini SECURITY DEFINER supaya hitung total dan rate limit jalan
 -- apa pun aturan RLS yang berlaku untuk pembeli.
@@ -155,13 +156,17 @@ declare
   v_price integer;
   v_hidden boolean;
   v_qty integer;
+  v_size text;
+  v_sizes text[];
+  v_sold text[];
+  v_type text;
 begin
   new.status := 'baru';
   new.ts := (extract(epoch from now()) * 1000)::bigint;
   if (select count(*) from orders where ts > (extract(epoch from now()) * 1000)::bigint - 60000) >= 20 then
     raise exception 'terlalu banyak pesanan, coba lagi sebentar';
   end if;
-  if new.ship is not null and new.ship not in (25000, 60000) then
+  if new.ship is null or new.ship not in (25000, 60000) then
     raise exception 'ongkir tidak dikenal';
   end if;
   if new.items is null or jsonb_typeof(new.items) <> 'array' or jsonb_array_length(new.items) = 0 then
@@ -177,16 +182,30 @@ begin
       raise exception 'jumlah item tidak valid';
     end if;
     v_qty := (v_item ->> 'q')::integer;
-    select p, hidden into v_price, v_hidden from products where id = v_pid;
+    if jsonb_typeof(v_item -> 'z') is distinct from 'string' then
+      raise exception 'ukuran item tidak valid';
+    end if;
+    v_size := v_item ->> 'z';
+    select p, hidden, z, x, s into v_price, v_hidden, v_sizes, v_sold, v_type from products where id = v_pid for share;
     if not found then
       raise exception 'produk tidak ditemukan: %', v_pid;
     end if;
     if v_hidden then
       raise exception 'produk disembunyikan: %', v_pid;
     end if;
+    if coalesce(array_length(v_sizes, 1), 0) = 0 then
+      v_sizes := case
+        when v_type = 'shoe' then array['39','40','41','42','43','44']
+        when v_type in ('tee','hood','pants','coat') then array['XS','S','M','L','XL','2XL']
+        else array['Satu ukuran']
+      end;
+    end if;
+    if not coalesce(v_size = any(v_sizes), false) or coalesce(v_size = any(v_sold), false) then
+      raise exception 'ukuran tidak tersedia: %', v_size;
+    end if;
     v_total := v_total + v_price * v_qty;
   end loop;
-  if new.total is null or new.total <> v_total + coalesce(new.ship, 0) then
+  if new.total is null or new.total <> v_total + new.ship then
     raise exception 'total pesanan tidak cocok';
   end if;
   return new;

@@ -2,7 +2,7 @@
 
 Situs statis (tanpa build). Toko untuk pembeli ada di alamat utama, dashboard admin di `/admin`.
 Data produk, foto, dan video disimpan di **Supabase** (gratis), situs di-host di **Vercel**.
-Pembayaran belum ada (checkout masih simulasi).
+Pesanan checkout disimpan di Supabase; pembayaran dikonfirmasi manual dan belum terhubung ke payment gateway.
 
 ## Isi paket
 - `index.html` — toko dan dashboard
@@ -10,6 +10,43 @@ Pembayaran belum ada (checkout masih simulasi).
 - `vercel.json` — pengaturan alamat bersih
 - `config.js` — tempat mengisi data Supabase
 - `supabase.sql` — pembuat tabel dan aturan keamanan
+- `tests/storefront.test.cjs` — pengujian regresi lokal, tanpa dependency tambahan
+- `tests/orders-guard.cjs` — pengujian trigger pesanan pada PostgreSQL test
+
+## Pengujian lokal
+
+Dengan Node.js 18 atau lebih baru, jalankan dari folder repo:
+
+```sh
+node --test tests/storefront.test.cjs
+```
+
+Pengujian menggunakan DOM dan Supabase tiruan di memori, tanpa akses jaringan atau perubahan database asli. Skenarionya mencakup kegagalan pustaka/koneksi, keranjang saat checkout, respons data yang datang tidak berurutan, transisi halaman, penghapusan media yang ditolak database, penyimpanan isian checkout, pergantian negara, serta pesanan berhasil dan gagal. Pemeriksaan sintaks JavaScript halaman juga termasuk di dalamnya. Tidak ada tahap build atau linter yang dikonfigurasi karena situs ini statis.
+
+Jika PostgreSQL dan `psql` sudah tersedia, gunakan database test terpisah yang namanya berakhiran `_test`:
+
+```sh
+node tests/orders-guard.cjs <nama_database_test>
+```
+
+Runner SQL memakai fungsi trigger dari `supabase.sql` pada tabel sementara, lalu membatalkan transaksinya. Skenarionya meliputi ongkir null/nol/tidak dikenal, ukuran habis/tidak valid, ukuran bawaan dan khusus, total yang dimanipulasi, serta produk tersembunyi/dihapus. Jangan arahkan runner ke database production. Runner tidak memasang PostgreSQL atau menerapkan skema Supabase.
+
+Verifikasi browser dengan backend development/test: buka tautan produk langsung, ubah keranjang saat checkout, muat ulang setelah mengetik alamat, dan pindah negara untuk memeriksa kolom wilayah/kode pos. Pengujian otomatis ini belum memverifikasi tampilan browser atau aturan RLS Supabase yang sudah terpasang.
+
+## Perbaikan 7 Desember 2026
+
+- Keranjang dipertahankan saat pustaka Supabase tidak tersedia, konfigurasi client gagal, atau koneksi terputus; keranjang juga diperbarui saat checkout.
+- Respons pemuatan lama dan transisi halaman tertunda tidak lagi menimpa data/tampilan terbaru; daftar pesanan lama dibersihkan setelah keluar dari akun.
+- Isian checkout dan metode pembayaran tersimpan saat diubah; pergantian negara memperbarui kolom wilayah dan format kode pos.
+- Media produk/arsip baru dibersihkan setelah database menerima penghapusan datanya.
+- Arsip yang gagal dimuat menampilkan pesan error, data contoh ditandai, dan konfirmasi pesanan tidak lagi mengklaim email otomatis sudah terkirim.
+
+### Susulan pemeriksaan bug
+
+- Tombol checkout tetap terkunci selama verifikasi/penyimpanan, termasuk setelah tampilan dirender ulang. Data pesanan diambil saat pengiriman dimulai; tambahan belanja selama proses tetap berada di keranjang setelah sukses.
+- Penyimpanan admin memakai daftar foto yang dihapus milik form asal. Respons simpan lama tidak menutup atau menimpa form produk lain, baik penyimpanan berhasil maupun gagal.
+- Keranjang tetap tersimpan jika `config.js` gagal dimuat atau backend belum dikonfigurasi. Perubahan harga memuat ulang katalog agar pembeli dapat meninjau harga baru lalu mencoba kembali.
+- Trigger pesanan menolak ongkir kosong dan ukuran habis/tidak terdaftar, dengan ukuran bawaan yang sama seperti toko. Perubahan ini baru aktif di server setelah diterapkan ke database.
 
 ## 1. Siapkan Supabase (sekali saja)
 1. Daftar di supabase.com, lalu **New project**. Simpan kata sandi database-nya.
@@ -44,7 +81,7 @@ Buka `alamat-situs/admin` (tidak ada tautannya di toko, hanya Anda yang tahu), l
 - Foto hero bawaan adalah mockup kaos dari Pngtree. Pastikan Anda punya izin memakainya, atau ganti lewat dashboard.
 
 ## Menerapkan perbaikan keamanan (wajib, sekali saja)
-Perbaikan bug 27–28 Nov 2026 mengubah `supabase.sql`. **Database live belum berubah** sampai langkah ini dilakukan — file di repo saja tidak cukup:
+Perbaikan bug 27–28 Nov dan 7 Desember 2026 mengubah `supabase.sql`. **Database live belum berubah** sampai langkah ini dilakukan — file di repo saja tidak cukup. Verifikasi dahulu di project Supabase development/test, lalu tinjau perubahan sebelum menerapkannya ke live:
 1. Buka `supabase.sql`, ganti `halo@heritiersduvide.id` di fungsi `is_admin()` dengan **surel login admin Supabase Anda** (akun dari langkah 1.3).
 2. Buka **SQL Editor → New query**, tempel seluruh isi `supabase.sql`, klik **Run**.
 3. Uji: masuk dashboard admin, ubah satu produk dan simpan. Kalau gagal menyimpan, surel di langkah 1 salah — ulangi dengan surel yang benar.
