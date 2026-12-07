@@ -21,7 +21,7 @@ function lockManager(){
 
 // DOM dan Supabase lokal: pengujian tidak mengakses jaringan atau data pembeli.
 function boot({sdk=true,configured=true,missingConfig=false,clientError=false,stored={},reducedMotion=true,request,upload,locks=lockManager(),sharedStorage}={}) {
-  const timers=[],calls=[],storage=sharedStorage||new Map(Object.entries(stored)),elements=new Map();
+  const timers=[],calls=[],storage=sharedStorage||new Map(Object.entries(stored)),elements=new Map(),windowEvents={};
   class Element {
     constructor(id='') {
       this.id=id;this.dataset={};this.style={};this.children=[];this.events={};
@@ -82,7 +82,7 @@ function boot({sdk=true,configured=true,missingConfig=false,clientError=false,st
     IntersectionObserver:class {observe(){} unobserve(){} disconnect(){}},
     localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
     FormData:class extends Map {constructor(form){super(form.entries);}},
-    setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},addEventListener(){},scrollTo(){},
+    setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},addEventListener(type,fn){(windowEvents[type]??=[]).push(fn);},scrollTo(){},
     navigator:{locks},crypto:webcrypto,TextEncoder,URL,console:{error(){}},X_CONFIG:configured?{SUPABASE_URL:'https://example.invalid',SUPABASE_ANON_KEY:'test-placeholder'}:{}
   };
   context.window=context;
@@ -91,7 +91,8 @@ function boot({sdk=true,configured=true,missingConfig=false,clientError=false,st
   const marker=source.lastIndexOf('\n});');
   vm.runInNewContext(source.slice(0,marker)+'\nglobalThis.evaluate = expression => eval(expression);'+source.slice(marker),context,{timeout:1000});
   document.events.DOMContentLoaded[0]();
-  return {evaluate:context.evaluate,storage,calls,timers,elements,context,Element};
+  const emitWindow=async(type,event)=>{for(const fn of windowEvents[type]||[])await fn(event)};
+  return {evaluate:context.evaluate,storage,calls,timers,elements,context,Element,emitWindow};
 }
 
 test('inline JavaScript compiles',()=>{new vm.Script(source);});
@@ -184,7 +185,7 @@ test('signing out clears previously loaded admin orders',async()=>{
 });
 
 for(const action of ['del','delall'])for(const succeeds of [false,true]) {
-  test(`${action}: media cleanup follows a successful database deletion (${succeeds})`,async()=>{
+  test(`${action}: media reference checks follow a successful database deletion and never remove files (${succeeds})`,async()=>{
     const app=boot({request:({table,action})=>({data:table==='products'?[product]:[],error:action==='delete'&&!succeeds?new Error('delete refused'):null})});
     app.evaluate(`CAN=true;LOADED=true;ALL=[${JSON.stringify({...product,img:media})}];CD='live'`);
     const target=new app.Element();target.dataset={a:action,id:'live',k:'products'};
@@ -192,8 +193,10 @@ for(const action of ['del','delall'])for(const succeeds of [false,true]) {
     const deleted=app.calls.findIndex(x=>x.action==='delete');
     const cleaned=app.calls.findIndex(x=>x.action==='removeMedia');
     assert.ok(deleted>=0);
-    if(succeeds)assert.ok(cleaned>deleted);
-    else assert.equal(cleaned,-1);
+    const checked=app.calls.findIndex(x=>x.exact);
+    assert.equal(cleaned,-1);
+    if(succeeds)assert.ok(checked>deleted);
+    else assert.equal(checked,-1);
   });
 }
 
@@ -238,6 +241,7 @@ test('payment selection is retained when the page reloads',async()=>{
 for(const succeeds of [true,false])test(`checkout handles a saved or rejected order (${succeeds})`,async()=>{
   const app=boot({request:({table,action})=>({data:table==='products'?[product]:[],error:table==='orders'&&action==='insert'&&!succeeds?{message:'insert refused',code:'P0001'}:null})});
   app.evaluate(`LOADED=true;ITEMS=[${JSON.stringify(product)}];cart=[{id:'live',z:'M',q:2}]`);
+  app.storage.set('x_cart',app.evaluate('JSON.stringify(cart)'));
   const checkout=app.elements.get('#checkout');checkout.hidden=false;
   const contact=new app.Element('f1');
   contact.entries=[['email','customer@example.invalid'],['ln','Pembeli uji'],['country','Indonesia'],['address','Alamat uji'],['city','Kota uji'],['prov','Bali'],['zip','12345'],['phone','0000000000']];
@@ -281,6 +285,7 @@ async function waitFor(predicate){
 
 function checkoutAtPayment(app){
   app.evaluate(`LOADED=true;ITEMS=[${JSON.stringify(product)}];cart=[{id:'live',z:'M',q:1}];step=3;info={email:'customer@example.invalid',ln:'Pembeli uji',address:'Alamat uji',city:'Kota uji',prov:'Bali',zip:'12345',phone:'0000000000',country:'Indonesia'}`);
+  if(!app.storage.has('x_cart'))app.storage.set('x_cart',app.evaluate('JSON.stringify(cart)'));
   app.elements.get('#checkout').hidden=false;
   const form=new app.Element('f3');form.entries=[['pay','QRIS']];
   return form;
@@ -320,7 +325,7 @@ test('an order uses submitted quantities and preserves items added during verifi
   const form=checkoutAtPayment(app);
   const pending=app.elements.get('#checkout').emit('submit',form);
   await waitFor(()=>verifying);
-  app.evaluate('cart[0].q+=2');
+  await app.evaluate('updateCart(rows=>rows.map(c=>({...c,q:c.q+2})))');
   verification.resolve({data:[product],error:null});await pending;
   const insert=app.calls.find(x=>x.table==='orders'&&x.action==='insert');
   assert.equal(insert.value.items[0].q,1);
@@ -376,7 +381,7 @@ for(const succeeds of [true,false])test(`saving product A preserves a newer edit
   assert.equal(admin.innerHTML,currentView);
   assert.match(formB.children[0].textContent,succeeds?/Tersimpan: Produk A/:/Gagal menyimpan Produk A/);
   const deleted=app.calls.filter(x=>x.action==='removeMedia').flatMap(x=>x.paths);
-  assert.deepEqual(deleted,succeeds?['old-A.webp']:[]);
+  assert.deepEqual(deleted,[]);
 });
 
 test('lost order response retries the immutable request after reload',async()=>{
@@ -484,6 +489,31 @@ for(const owner of ['products','archive','site','draft'])test(`media used by ${o
   if(owner==='draft')app.evaluate(`ED={kind:'p',id:'B'};PH=[${JSON.stringify(media)}]`);
   assert.equal(await app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`),true);
   assert.equal(app.calls.some(q=>q.action==='removeMedia'),false);
+});
+
+test('unreferenced media is retained until cleanup can coordinate reference writes',async()=>{
+  const app=boot({request:()=>({data:[],error:null})});
+  assert.equal(await app.evaluate(`cleanupMedia([${JSON.stringify(media)}])`),false);
+  assert.equal(app.calls.some(q=>q.action==='removeMedia'),false);
+  assert.match(app.evaluate('cleanupNote(false)'),/tetap disimpan/);
+});
+
+test('a delayed cleanup snapshot cannot delete media restored by another editor',async()=>{
+  const gate=deferred();let reading=false,stored={...product,img:''};
+  const request=q=>{
+    if(q.exact&&q.table==='products'){reading=true;return gate.promise}
+    if(q.action==='upsert')stored={...stored,...q.value};
+    return {data:q.table==='products'?[stored]:q.table==='site'&&q.single?{data:{}}:[],error:null};
+  };
+  const a=boot({request}),b=boot({request});
+  b.evaluate(`CAN=true;LOADED=true;ALL=[${JSON.stringify({...product,img:media})}];ED={kind:'p',id:'live',data:ALL[0]};PH=[${JSON.stringify(media)}]`);
+  const cleanup=a.evaluate(`cleanupMedia([${JSON.stringify(media)}])`);await waitFor(()=>reading);
+  await b.elements.get('#admin').emit('submit',editorForm(b,'Restored product'));
+  assert.equal(stored.img,media);
+  gate.resolve({data:[],count:0,error:null});
+  assert.equal(await cleanup,false);
+  assert.equal(stored.img,media);
+  assert.equal([...a.calls,...b.calls].some(q=>q.action==='removeMedia'),false);
 });
 
 for(const problem of ['error','truncated'])test(`uncertain media references prevent cleanup (${problem})`,async()=>{
@@ -683,6 +713,125 @@ async function addProduct(app,item){
   await app.elements.get('#pdp').onclick({target:button});
 }
 function savedItems(storage){const value=JSON.parse(storage.get('x_cart'));return Array.isArray(value)?value:value.items}
+
+test('another tab cart change updates the count and an already open drawer without rewriting storage',async()=>{
+  const sharedStorage=new Map(),a=boot({sharedStorage}),b=boot({sharedStorage});
+  b.evaluate(`LOADED=true;ITEMS=${JSON.stringify([product,nextProduct])};openCart()`);
+  await addProduct(a,product);
+  const saved=sharedStorage.get('x_cart');
+  await b.emitWindow('storage',{key:'x_cart',storageArea:b.context.localStorage});
+  assert.equal(b.elements.get('#cn').textContent,1);
+  assert.match(b.elements.get('#ditems').innerHTML,/Produk uji/);
+  assert.equal(b.elements.get('#drawer').classList.contains('on'),true);
+  assert.equal(sharedStorage.get('x_cart'),saved);
+  sharedStorage.set('x_cart',JSON.stringify({items:[{id:'next',z:'M',q:2}],appliedRequestId:'saved-order'}));
+  const envelope=sharedStorage.get('x_cart');
+  await b.emitWindow('storage',{key:'x_cart',storageArea:b.context.localStorage});
+  assert.equal(b.elements.get('#cn').textContent,2);
+  assert.match(b.elements.get('#ditems').innerHTML,/Produk berikutnya/);
+  assert.equal(sharedStorage.get('x_cart'),envelope);
+});
+
+test('opening the cart rereads shared storage even when its event was missed',()=>{
+  const app=boot({stored:{x_cart:JSON.stringify([{id:'live',z:'M',q:1}])}});
+  app.evaluate(`LOADED=true;ITEMS=${JSON.stringify([product,nextProduct])}`);
+  app.storage.set('x_cart',JSON.stringify([{id:'next',z:'M',q:3}]));
+  app.elements.get('#cartBtn').onclick();
+  assert.equal(app.elements.get('#cn').textContent,3);
+  assert.match(app.elements.get('#ditems').innerHTML,/Produk berikutnya/);
+});
+
+test('cart sync ignores other storage keys and session storage',async()=>{
+  const app=boot({stored:{x_cart:JSON.stringify([{id:'live',z:'M',q:1}])}});
+  app.evaluate('LOADED=true;drawCart(false)');
+  app.storage.set('x_cart',JSON.stringify([{id:'live',z:'M',q:7}]));
+  for(const event of [{key:'x_co',storageArea:app.context.localStorage},{key:'x_cart',storageArea:{}}])await app.emitWindow('storage',event);
+  assert.equal(app.elements.get('#cn').textContent,1);
+  assert.equal(app.evaluate('cart[0].q'),1);
+});
+
+for(const key of ['x_cart',null])test(`cart removal or storage clear refreshes an open checkout (${key})`,async()=>{
+  const app=boot({stored:{x_cart:JSON.stringify([{id:'live',z:'M',q:1}])}});
+  app.evaluate(`LOADED=true;ITEMS=[${JSON.stringify(product)}];renderCo()`);app.elements.get('#checkout').hidden=false;
+  app.storage.delete('x_cart');
+  await app.emitWindow('storage',{key,storageArea:app.context.localStorage});
+  assert.equal(app.elements.get('#cn').textContent,0);
+  assert.match(app.elements.get('#checkout').innerHTML,/Keranjang Anda kosong/);
+  assert.equal(app.storage.has('x_cart'),false);
+});
+
+for(const failure of ['invalid','blocked'])test(`failed cart sync preserves the displayed items and draft (${failure})`,async()=>{
+  const app=boot({stored:{x_cart:JSON.stringify([{id:'live',z:'M',q:1}])}});
+  app.evaluate(`LOADED=true;ITEMS=[${JSON.stringify(product)}];info={ln:'Draft pembeli'};drawCart(false)`);
+  app.storage.set('x_cart','{invalid');
+  const read=app.context.localStorage.getItem;
+  if(failure==='blocked')app.context.localStorage.getItem=()=>{throw new Error('storage blocked')};
+  await app.emitWindow('storage',{key:'x_cart',storageArea:app.context.localStorage});
+  app.elements.get('#cartBtn').onclick();
+  app.context.localStorage.getItem=read;
+  assert.equal(app.evaluate('cart[0].q'),1);
+  assert.equal(app.evaluate('info.ln'),'Draft pembeli');
+  assert.equal(app.elements.get('#cn').textContent,1);
+  assert.equal(app.storage.get('x_cart'),'{invalid');
+});
+
+test('a cart storage event preserves unsaved checkout fields while updating its total',async()=>{
+  const app=boot({stored:{x_cart:JSON.stringify([{id:'live',z:'M',q:1}])}});
+  app.evaluate(`LOADED=true;ITEMS=[${JSON.stringify(product)}];step=1;renderCo()`);app.elements.get('#checkout').hidden=false;
+  const form=new app.Element('f1');form.entries=[['email','draft@example.invalid'],['ln','Draft baru'],['country','Indonesia'],['prov','Bali']];
+  app.elements.set('#f1',form);
+  app.storage.set('x_cart',JSON.stringify([{id:'live',z:'M',q:2}]));
+  await app.emitWindow('storage',{key:'x_cart',storageArea:app.context.localStorage});
+  assert.equal(app.evaluate('info.ln'),'Draft baru');
+  assert.match(app.elements.get('#checkout').innerHTML,/draft@example.invalid/);
+  assert.match(app.elements.get('#checkout').innerHTML,/200\.000/);
+  assert.equal(JSON.parse(app.storage.get('x_co')).info.ln,'Draft baru');
+});
+
+test('cart sync leaves a pending order identity and submitted summary immutable',async()=>{
+  const app=boot();checkoutAtPayment(app);
+  const pending={requestId:'pending-order',order:{no:'X-PENDING',items:[{...product,z:'M',q:1}],info:{email:'pending@example.invalid'},ship:25000,total:125000}};
+  app.evaluate(`pendingOrder=${JSON.stringify(pending)};info=pendingOrder.order.info;ITEMS=${JSON.stringify([product,nextProduct])};renderCo()`);
+  app.storage.set('x_cart',JSON.stringify([{id:'next',z:'M',q:4}]));
+  await app.emitWindow('storage',{key:'x_cart',storageArea:app.context.localStorage});
+  assert.deepEqual(JSON.parse(app.evaluate('JSON.stringify(pendingOrder)')),pending);
+  assert.equal(app.evaluate('step'),3);
+  assert.equal(app.elements.get('#cn').textContent,4);
+  assert.match(app.elements.get('#checkout').innerHTML,/Produk uji/);
+  assert.doesNotMatch(app.elements.get('#checkout').innerHTML,/Produk berikutnya/);
+  assert.equal(app.calls.some(q=>q.rpc==='place_order'),false);
+});
+
+for(const change of ['quantity','removed'])test(`a cart change while checkout waits requires review (${change})`,async()=>{
+  const locks=lockManager(),sharedStorage=new Map([['x_cart',JSON.stringify([{id:'live',z:'M',q:1}])]]),gate=deferred();
+  const blocked=locks.request('x_checkout',()=>gate.promise),app=boot({locks,sharedStorage});
+  const pending=app.elements.get('#checkout').emit('submit',checkoutAtPayment(app));
+  await waitFor(()=>app.evaluate('placingOrder'));
+  if(change==='removed')sharedStorage.delete('x_cart');
+  else sharedStorage.set('x_cart',JSON.stringify([{id:'live',z:'M',q:2}]));
+  await app.emitWindow('storage',{key:'x_cart',storageArea:app.context.localStorage});
+  gate.resolve();await Promise.all([pending,blocked]);
+  assert.equal(app.calls.some(q=>q.rpc==='place_order'),false);
+  assert.equal(app.evaluate('step'),3);
+  assert.equal(app.evaluate('payErr'),'Keranjang berubah di tab lain. Periksa kembali sebelum melanjutkan.');
+  assert.match(app.elements.get('#checkout').innerHTML,/Keranjang berubah di tab lain/);
+});
+
+for(const eventDuringWait of [false,true])test(`an already removed shared cart cannot be submitted from stale memory (event during wait: ${eventDuringWait})`,async()=>{
+  const locks=lockManager(),gate=deferred(),blocked=locks.request('x_checkout',()=>gate.promise),app=boot({locks});
+  const form=checkoutAtPayment(app);
+  app.storage.delete('x_cart');
+  const pending=app.elements.get('#checkout').emit('submit',form);
+  await waitFor(()=>app.evaluate('placingOrder'));
+  if(eventDuringWait)await app.emitWindow('storage',{key:'x_cart',storageArea:app.context.localStorage});
+  gate.resolve();await Promise.all([pending,blocked]);
+  assert.equal(app.calls.some(q=>q.rpc==='place_order'),false);
+  assert.equal(app.evaluate('pendingOrder'),null);
+  assert.equal(app.evaluate('step'),3);
+  assert.equal(app.evaluate('cart.length'),0);
+  assert.equal(app.storage.has('x_cart'),false);
+  assert.match(app.elements.get('#checkout').innerHTML,/Keranjang berubah di tab lain/);
+});
 
 test('an old receipt in an already open tab cannot confirm a new purchase',async()=>{
   const sharedStorage=new Map(),locks=lockManager(),orders=[];

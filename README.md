@@ -42,7 +42,9 @@ node tests/browser-concurrency.cjs "/path/to/google-chrome"
 
 Argumen path boleh dihilangkan pada macOS dengan Chrome di lokasi standar. Runner memakai profil sementara, Web Locks browser asli, form checkout dan input file asli, serta backend fixture di `127.0.0.1`; permintaan ke layanan eksternal diblokir. Profil dan proses yang dibuat runner dibersihkan setelah selesai. Runner tidak memasang software atau memakai konfigurasi/kredensial Supabase.
 
-Perbaikan antartab mencakup konfirmasi checkout yang terikat pada rincian pesanan dan perubahan jumlah keranjang dari penyimpanan terbaru. Pengurangan keranjang menyimpan penanda UUID bersama isinya supaya retry setelah kegagalan penyimpanan tidak mengurangi barang dua kali. Format keranjang lama tetap dapat dibaca. Keranjang/checkout memakai Web Locks pada HTTPS/localhost, dalam browser/profil dan origin yang sama. Penyimpanan Tampilan memakai transaksi RPC di database, sehingga perubahan slot berbeda dari profil/perangkat berbeda digabungkan tanpa bergantung pada Web Locks browser.
+Perbaikan antartab mencakup konfirmasi checkout yang terikat pada rincian pesanan dan perubahan jumlah keranjang dari penyimpanan terbaru. Perubahan keranjang di tab lain memperbarui badge, drawer, dan ringkasan checkout tanpa memuat ulang halaman; isian checkout dipertahankan. Pengurangan keranjang menyimpan penanda UUID bersama isinya supaya retry setelah kegagalan penyimpanan tidak mengurangi barang dua kali. Format keranjang lama tetap dapat dibaca. Keranjang/checkout memakai Web Locks pada HTTPS/localhost, dalam browser/profil dan origin yang sama. Penyimpanan Tampilan memakai transaksi RPC di database, sehingga perubahan slot berbeda dari profil/perangkat berbeda digabungkan tanpa bergantung pada Web Locks browser.
+
+File media lama dipertahankan saat produk/foto dihapus atau Tampilan direset. Pemeriksaan referensi di browser tidak dapat mengunci perubahan dari perangkat lain; menghapus file setelah pemeriksaan tersebut dapat merusak gambar yang baru dipakai kembali. Dashboard memberi pemberitahuan ketika file dipertahankan. Ini memakai ruang Storage tambahan, tetapi tidak memerlukan migrasi SQL baru. Muat ulang tab admin yang masih memakai frontend lama; pembersihan otomatis yang aman memerlukan perlindungan referensi di server.
 
 Jika PostgreSQL dan `psql` sudah tersedia, gunakan database test terpisah yang namanya berakhiran `_test`:
 
@@ -78,7 +80,7 @@ Chrome nyata pada localhost dengan backend fixture juga lulus untuk form checkou
 - Keranjang dipertahankan saat pustaka Supabase tidak tersedia, konfigurasi client gagal, atau koneksi terputus; keranjang juga diperbarui saat checkout.
 - Respons pemuatan lama dan transisi halaman tertunda tidak lagi menimpa data/tampilan terbaru; daftar pesanan lama dibersihkan setelah keluar dari akun.
 - Isian checkout dan metode pembayaran tersimpan saat diubah; pergantian negara memperbarui kolom wilayah dan format kode pos.
-- Media produk/arsip baru dibersihkan setelah database menerima penghapusan datanya.
+- Penghapusan produk/arsip disimpan ke database; file media lama dipertahankan untuk melindungi perubahan admin bersamaan.
 - Arsip yang gagal dimuat menampilkan pesan error, data contoh ditandai, dan konfirmasi pesanan tidak lagi mengklaim email otomatis sudah terkirim.
 
 ### Susulan pemeriksaan bug
@@ -93,7 +95,7 @@ Chrome nyata pada localhost dengan backend fixture juga lulus untuk form checkou
 - Checkout menyimpan UUID dan rincian pesanan sebelum mengirim. RPC `place_order` mengunci UUID, membandingkan hash payload, dan mengembalikan nomor yang sama saat dicoba ulang; data pembeli tetap tidak dapat dibaca publik. Jika browser tidak dapat menyimpan identitas permintaan, pengiriman dihentikan. Rincian pesanan dikunci sampai hasil pengiriman diketahui.
 - Server mewajibkan nomor, kontak/alamat, negara, metode pembayaran, serta kode pos yang valid. Nama/harga item diambil dari produk di database; jumlah `null` juga ditolak. Pesanan lama tidak diubah oleh validasi insert ini.
 - Batch media terikat pada editor asal, form dikunci selama simpan/unggah, draft dipertahankan di memori saat login berakhir, dan status pesanan memperbarui cache setelah sukses atau dipulihkan saat gagal.
-- Pembersihan media memeriksa produk, arsip, tampilan, dan draft aktif. Media bersama dipertahankan; pembacaan referensi gagal/terpotong membatalkan pembersihan. Hapus semua memakai RPC `admin_delete_all`, sehingga audit dan penghapusan berhasil atau dibatalkan bersama.
+- Pemeriksaan media mencakup produk, arsip, tampilan, dan draft aktif. File yang masih dipakai maupun calon file tak terpakai tetap disimpan sampai penghapusan dapat dilindungi server; pembacaan gagal/terpotong juga tidak menghapus file. Hapus semua memakai RPC `admin_delete_all`, sehingga audit dan penghapusan data berhasil atau dibatalkan bersama.
 - Pengguna nonadmin yang login dapat membaca produk publik. Produk asli tanpa deskripsi memakai teks netral, dan halaman produk membedakan proses memuat, koneksi gagal, serta 404.
 
 **Urutan penerapan:** pasang dan verifikasi `supabase.sql` terbaru sebelum merilis frontend ini. Checkout dan hapus semua kini membutuhkan kedua RPC di atas; versi database lama belum mendukungnya. Commit/push file tidak menerapkan SQL ke Supabase live. Lihat [laporan audit dan status perbaikan](AUDIT-2026-12-07.md).
@@ -163,7 +165,7 @@ Yang berubah di database: hanya akun admin yang boleh menulis (termasuk membaca 
 - Isian form checkout tidak lagi hilang saat jumlah diubah dari drawer; ukuran yang dipilih di halaman produk tidak lagi ke-reset saat data dimuat ulang; pilihan pembayaran dipertahankan kalau simpan gagal; data pembeli tidak lagi terbawa ke pesanan berikutnya.
 - Keranjang divalidasi ulang ke server sebelum pesanan disimpan (produk dihapus/disembunyikan/berubah harga ditolak).
 - Arsip kosong kini memakai data contoh (seperti produk); arsip format lama tidak lagi berubah gender saat disimpan; video gagal load kini bisa dicoba lagi; admin tidak bisa menyimpan produk tanpa nama seharga Rp 0; tipe barang tak dikenal tidak lagi tampil "undefined"; pencarian direset saat pindah gender.
-- Keamanan: aturan akses diperketat (lihat "Menerapkan perbaikan keamanan"), script Supabase memakai SRI, ID produk di-escape di HTML, gambar rusak diganti placeholder, file di storage ikut terhapus saat referensinya dihapus, "hapus semua" tercatat di `audit_log`, katalog contoh diberi penanda.
+- Keamanan: aturan akses diperketat (lihat "Menerapkan perbaikan keamanan"), script Supabase memakai SRI, ID produk di-escape di HTML, gambar rusak diganti placeholder, file media lama dipertahankan untuk melindungi perubahan bersamaan, "hapus semua" tercatat di `audit_log`, katalog contoh diberi penanda.
 - Layout: judul toko + pencarian bisa wrap di HP, carousel diberi fade di tepi, menu dropdown bisa dibuka dengan keyboard, kutipan boleh wrap di layar kecil, banner cookie tidak menutupi footer.
 
 ## Perubahan 28 Nov 2026 (perbaikan audit bug, ronde 3)

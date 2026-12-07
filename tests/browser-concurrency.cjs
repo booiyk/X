@@ -237,6 +237,49 @@ async function main(){
       }
       assert.equal(await tab.evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
     });
+    await scenario('cart changes update another tab and preserve its checkout draft and focus',async contextId=>{
+      const first=await page(contextId),other=await page(contextId);
+      await other.evaluate('document.querySelector("#cartBtn").click()');
+      assert.match(await other.evaluate('document.querySelector("#ditems").textContent'),/Keranjang Anda kosong/);
+      await addProduct(first,'live');await waitForQuantity(first,'live',1);
+      await until(()=>other.evaluate('document.querySelector("#cn").textContent==="1"&&document.querySelector("#ditems").textContent.includes("Browser fixture live")'),'other tab drawer receives cart addition');
+      await addProduct(first,'next');await waitForQuantity(first,'next',1);
+      await until(()=>other.evaluate('document.querySelector("#cn").textContent==="2"&&document.querySelector("#ditems").textContent.includes("Browser fixture next")'),'other tab drawer receives second product');
+      await other.app("closeCart();step=1;info={};location.hash='#/checkout';route(true)");
+      await other.evaluate(`(()=>{document.querySelector('[name="email"]').value='draft@example.invalid';const address=document.querySelector('[name="address"]');address.value='Fixture draft address';address.focus();address.setSelectionRange(5,5)})()`);
+      await addProduct(first,'live');await waitForQuantity(first,'live',2);
+      await until(()=>other.evaluate('document.querySelector("#cn").textContent==="3"&&document.querySelector("#cright .sl i").textContent==="2"'),'other tab checkout summary receives quantity change');
+      assert.equal(await other.evaluate('document.querySelector("[name=email]").value'),'draft@example.invalid');
+      assert.equal(await other.evaluate('document.querySelector("[name=address]").value'),'Fixture draft address');
+      assert.equal(await other.evaluate('document.activeElement.name'),'address');
+      assert.equal(await other.evaluate('document.activeElement.selectionStart'),5);
+      const emptied=JSON.stringify({items:[],appliedRequestId:'fixture-applied'});
+      await first.evaluate('localStorage.setItem("x_cart",'+JSON.stringify(emptied)+')');
+      await until(()=>other.evaluate('document.querySelector("#cn").textContent==="0"&&document.querySelector("#checkout").textContent.includes("Keranjang Anda kosong")'),'other tab receives empty cart');
+      assert.equal(await other.evaluate('localStorage.getItem("x_cart")'),emptied);
+      assert.equal(await other.app('info.address'),'Fixture draft address');
+      await addProduct(first,'next');await waitForQuantity(first,'next',1);
+      await until(()=>other.evaluate('!!document.querySelector("#f1")'),'checkout form returns after another tab adds a product');
+      assert.equal(await other.evaluate('document.querySelector("[name=address]").value'),'Fixture draft address');
+      assert.equal(state.orderCalls.length,0);
+    });
+    await scenario('cart quantity change or removal while checkout waits requires review without sending',async contextId=>{
+      const first=await page(contextId),other=await page(contextId);
+      await preparePayment(other,[{id:'live',z:'M',q:1}]);
+      for(const change of ['quantity','removed']){
+        await first.evaluate('void navigator.locks.request("x_checkout",()=>new Promise(resolve=>{window.releaseCheckout=resolve}))');
+        await until(()=>first.evaluate('typeof window.releaseCheckout==="function"'),'fixture holds checkout lock');
+        await submit(other);
+        await until(()=>other.evaluate('navigator.locks.query().then(result=>result.pending.some(lock=>lock.name==="x_checkout"))'),'checkout is waiting before cart changes');
+        if(change==='quantity')await first.app("updateCart(()=>[{id:'live',z:'M',q:2}])");
+        else await first.evaluate('localStorage.removeItem("x_cart")');
+        await until(()=>other.app(change==='quantity'?'cart[0]?.q===2':'cart.length===0'),'waiting tab receives native storage event');
+        await first.evaluate('window.releaseCheckout();delete window.releaseCheckout');
+        await until(()=>other.app('!placingOrder&&payErr.includes("Keranjang berubah di tab lain")'),'changed cart requires review');
+        assert.match(await other.evaluate('document.querySelector("#checkout").textContent'),/Keranjang berubah di tab lain/);
+        assert.equal(state.orderCalls.length,0);
+      }
+    });
     await scenario('old receipt does not confirm a new purchase without sending it',async contextId=>{
       const first=await page(contextId),other=await page(contextId);
       await preparePayment(first,[{id:'live',z:'M',q:1}]);await submit(first);

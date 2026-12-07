@@ -1,5 +1,22 @@
 # Verifikasi ulang X — 7 Desember 2026
 
+## Perbaikan keranjang antartab dan perlindungan media
+
+Keranjang kini membaca event `storage` untuk perubahan `x_cart` atau pengosongan penyimpanan. Badge, drawer yang sudah terbuka, dan ringkasan checkout diperbarui tanpa memuat ulang halaman; membuka drawer juga membaca ulang penyimpanan bila event terlewat. Isian, fokus, dan posisi kursor checkout dipertahankan. Sinkronisasi tidak menulis ulang nilai keranjang atau penanda pengurangan pesanan, mengabaikan key lain/sessionStorage, dan mempertahankan tampilan lama jika pembacaan gagal atau JSON rusak.
+
+Checkout membandingkan keranjang terbaru dengan salinan item saat submit, sebelum pengiriman dimulai. Perubahan jumlah atau penghapusan keranjang selama menunggu kunci meminta pemeriksaan ulang tanpa mengirim RPC, termasuk ketika key sudah hilang sebelum submit dan event belum diterima. Pesan penolakan tetap terlihat ketika keranjang kosong. Pesanan yang sudah tertunda mempertahankan UUID/rincian asal; tambahan belanja selama verifikasi/pengiriman tetap berada di keranjang setelah sukses.
+
+Reproduksi media membuktikan bahwa editor kedua dapat menyimpan kembali URL foto setelah pemeriksaan referensi editor pertama dimulai. Penghapusan file berdasarkan hasil lama dapat merusak gambar produk aktif. Frontend terbaru mempertahankan seluruh file media lama dan memberi pemberitahuan ketika calon file tak terpakai ditemukan; hapus produk/arsip, simpan foto, unggah, dan reset Tampilan tetap berfungsi. Ini memakai ruang Storage tambahan. Penghapusan otomatis yang aman memerlukan penjagaan referensi di server; tab frontend lama harus dimuat ulang, dan penghapusan langsung melalui Storage oleh admin tetap mengikuti policy SQL yang ada.
+
+| Pemeriksaan putaran ini | Hasil |
+| --- | --- |
+| JavaScript/DOM/backend fixture | **100/100 lulus**, termasuk event terlambat, kegagalan penyimpanan, pesanan tertunda, serta pemulihan URL foto oleh editor independen selama hasil pemeriksaan lama tertahan. |
+| Chrome native + backend fixture localhost | **9/9 lulus**; dua tab nyata memeriksa drawer/badge, draft/fokus/kursor checkout, penanda pesanan, serta perubahan jumlah/penghapusan selama menunggu kunci. Seluruh skenario header, Tampilan, dan checkout sebelumnya juga lulus. |
+| Statis | Sintaks JavaScript/runner dan `git diff --check` lulus; build/linter tidak dikonfigurasi. |
+| PostgreSQL | Tidak dijalankan ulang karena SQL tidak berubah; hasil database di bagian berikut berasal dari putaran sebelumnya. |
+
+SHA-256 HTML fixture Chrome: `bd2d860c2ee1649943d82510eeb15e1bb4dcf6d6b2a889142e471d295d70d2ca`. Tidak ditemukan exception browser yang tidak tertangani. Permintaan browser eksternal diblokir; proses Chrome/server serta profil sementara sendiri sudah dibersihkan. Tidak ada perubahan database atau pengujian tulis Supabase production. Perbaikan ini tidak memerlukan migrasi baru; kebutuhan migrasi Tampilan dari putaran sebelumnya tetap berlaku.
+
 ## Perbaikan dropdown header
 
 Dropdown desktop sebelumnya tetap terbuka setelah kategori dipilih karena `:hover` dan `:focus-within` masih aktif. Status penutupan sekarang mengalahkan kedua pemicu tersebut; dropdown dapat dibuka kembali lewat pointer, fokus dari luar, Enter, atau panah bawah. Fokus kembali ke pemicu saat pilihan selesai atau Escape ditekan, dan pemilihan kategori yang sama juga menutup menu tanpa bergantung pada `hashchange`.
