@@ -1,5 +1,6 @@
 {
   "cleanUrls": true,
+  "outputDirectory": "public",
   "functions": {
     "api/*.js": {
       "includeFiles": "{index.html,admin.html,config.js}"

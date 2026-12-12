@@ -107,6 +107,8 @@ GET mengirim byte source asli, HEAD hanya header, dan metode lain ditolak dengan
 405. Tidak ada dependency tambahan. Setiap request memakai Function sehingga
 menambah pemakaian Function dan dapat menambah latensi dibanding aset statis.
 `includeFiles` memastikan ketiga berkas sumber masuk bundle Function.
+`outputDirectory: public` membatasi aset statis ke direktori kosong `public/`,
+agar file sumber di root tidak mendahului rewrite Function.
 Header `Age`/status cache tidak dihapus untuk menyembunyikan temuan; verifikasi
 ulang respons production dengan permintaan berulang setelah deployment. HTML dan
 `config.js` publik tidak berisi sesi atau pesanan pembeli; respons data privat dari
