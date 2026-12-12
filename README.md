@@ -56,6 +56,50 @@ Unggahan baru dicatat pada draft asal. Membatalkan draft atau beralih tab/editor
 
 ## Pengujian lokal
 
+### Header keamanan dan temuan pemindai
+
+`vercel.json` menerapkan CSP, `X-Frame-Options: DENY`, `nosniff`, HSTS,
+`Referrer-Policy: no-referrer`, CORS untuk `https://x-official.vercel.app`, serta
+`no-store` untuk browser dan CDN pada seluruh path, termasuk `config.js` dan URL
+dengan query. Jika domain utama diganti, sesuaikan origin CORS. Header ini baru
+berlaku setelah perubahan diterapkan di Vercel; konfigurasi lokal tidak membuktikan
+header respons production atau perilaku cache Vercel sudah berubah.
+
+Seluruh form memakai POST. CSP `form-action` memblokir pengiriman form native;
+checkout dan login tetap dikirim melalui SDK/JavaScript. Isian pembeli tidak boleh
+ditaruh dalam query URL. SDK tidak memproses sesi dari URL karena aplikasi ini
+memakai login kata sandi, tanpa alur OAuth/email callback.
+
+Skrip Supabase tetap dikunci versi dan memakai SRI. Stylesheet Google Fonts yang
+dinamis diganti dengan deklarasi font versi tetap di stylesheet halaman. CSP memakai
+hash SHA-256 untuk skrip dan stylesheet inline, tanpa `unsafe-inline` atau
+`unsafe-eval` pada skrip. `style-src-attr` masih mengizinkan style inline untuk
+layout dinamis yang ada. Setelah mengubah isi `<script>` atau `<style>`, hitung ulang
+hash SHA-256 base64 dari seluruh isi tag tersebut (termasuk whitespace) dan
+perbarui hash yang sesuai di `vercel.json` dalam perubahan yang sama. Tes keamanan
+akan gagal jika hash tertinggal. Jika endpoint Supabase diganti, sesuaikan origin
+`connect-src`, `img-src`, dan `media-src` pada CSP juga.
+
+Jalankan pemeriksaan keamanan lokal dengan Node.js 24 dan Chrome terpasang:
+
+```sh
+node --test tests/security.test.cjs
+```
+
+Set `CHROME_PATH` jika Chrome berada di luar lokasi standar macOS. Tes membaca
+header konfigurasi, memeriksa hash/form/SRI, dan menjalankan halaman asli di server
+localhost memakai header tersebut. Backend memakai fixture dan koneksi eksternal
+diblokir. Tes ini memverifikasi CSP browser, bukan penerapan header oleh Vercel.
+
+Temuan timestamp dan komentar memerlukan nilai Evidence dari pemindai sebelum bisa
+dinyatakan selesai. Nama media lama memuat timestamp dan kunci anon publik memuat
+waktu JWT; jangan mengubah nama objek atau token secara kosmetik karena dapat
+memutus media/autentikasi. Unggahan baru sudah menggunakan UUID. “Modern Web
+Application” adalah identifikasi aplikasi; “Retrieved from Cache” perlu diperiksa
+ulang setelah deployment. Cache media Supabase dan header layanan eksternal
+diatur oleh layanan tersebut. Tidak ada push, deployment, atau migrasi database
+yang dijalankan oleh pengujian ini.
+
 Dengan Node.js 18 atau lebih baru, jalankan dari folder repo:
 
 ```sh
