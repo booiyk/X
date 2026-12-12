@@ -1,5 +1,16 @@
 {
   "cleanUrls": true,
+  "functions": {
+    "api/*.js": {
+      "includeFiles": "{index.html,admin.html,config.js}"
+    }
+  },
+  "rewrites": [
+    {"source": "/", "destination": "/api/storefront"},
+    {"source": "/index", "destination": "/api/storefront"},
+    {"source": "/admin", "destination": "/api/admin"},
+    {"source": "/config.js", "destination": "/api/config"}
+  ],
   "headers": [
     {
       "source": "/(.*)",

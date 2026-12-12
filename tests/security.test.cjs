@@ -12,6 +12,44 @@ const html=readFileSync(join(root,"index.html"),"utf8");
 const rules=JSON.parse(readFileSync(join(root,"vercel.json"),"utf8")).headers;
 const headers=Object.fromEntries(rules.find(rule=>rule.source==="/(.*)").headers.map(({key,value})=>[key,value]));
 const csp=headers["Content-Security-Policy"];
+const handlers={
+  "/api/storefront":require("../api/storefront.js"),
+  "/api/config":require("../api/config.js"),
+  "/api/admin":require("../api/admin.js")
+};
+const rewrites=JSON.parse(readFileSync(join(root,"vercel.json"),"utf8")).rewrites;
+
+test("public routes serve exact source bytes through non-cacheable Functions",async()=>{
+  const files={"/":"index.html","/index":"index.html","/admin":"admin.html","/config.js":"config.js"};
+  const server=createServer((req,res)=>{
+    const rule=rewrites.find(rule=>rule.source===new URL(req.url,"http://localhost").pathname);
+    if(!rule||!handlers[rule.destination]){res.writeHead(404);res.end();return;}
+    handlers[rule.destination](req,res);
+  });
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  try{
+    const origin="http://127.0.0.1:"+server.address().port;
+    for(const [path,file] of Object.entries(files)){
+      const expected=readFileSync(join(root,file));
+      for(let attempt=0;attempt<2;attempt++){
+        const response=await fetch(origin+path+"?asset=../../supabase.sql&email=fixture");
+        assert.equal(response.status,200);
+        assert.deepEqual(Buffer.from(await response.arrayBuffer()),expected);
+        assert.equal(response.headers.get("cache-control"),"no-store, no-cache, must-revalidate");
+        for(const key of ["cdn-cache-control","vercel-cdn-cache-control"])assert.equal(response.headers.get(key),"no-store");
+        assert.equal(response.headers.get("content-length"),String(expected.length));
+        assert.equal(response.headers.get("content-type"),file.endsWith(".js")?"application/javascript; charset=utf-8":"text/html; charset=utf-8");
+      }
+      const head=await fetch(origin+path,{method:"HEAD"});
+      assert.equal(head.status,200);assert.equal(await head.text(),"");
+      assert.equal(head.headers.get("content-length"),String(expected.length));
+      const rejected=await fetch(origin+path,{method:"POST",body:"fixture"});
+      assert.equal(rejected.status,405);assert.equal(rejected.headers.get("allow"),"GET, HEAD");
+      assert.equal(rejected.headers.get("cache-control"),"no-store, no-cache, must-revalidate");
+      assert.equal(await rejected.text(),"");
+    }
+  }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+});
 
 test("security headers cover every path, including query requests and config.js",()=>{
   assert.equal(headers["X-Frame-Options"],"DENY");

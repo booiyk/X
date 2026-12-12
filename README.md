@@ -1,6 +1,7 @@
 # X — toko pakaian + dashboard admin
 
-Situs statis (tanpa build). Toko untuk pembeli ada di alamat utama, dashboard admin di `/admin`.
+Frontend tanpa build. Toko untuk pembeli ada di alamat utama, dashboard admin di `/admin`.
+Halaman dan `config.js` disajikan lewat Vercel Functions agar respons melewati cache aset statis.
 Data produk, foto, dan video disimpan di **Supabase** (gratis), situs di-host di **Vercel**.
 Pesanan checkout disimpan di Supabase; pembayaran dikonfirmasi manual dan belum terhubung ke payment gateway.
 
@@ -98,9 +99,16 @@ pemindai sebelum bisa dinyatakan selesai. Nama media lama memuat timestamp dan k
 waktu JWT; jangan mengubah nama objek atau token secara kosmetik karena dapat
 memutus media/autentikasi. Unggahan baru sudah menggunakan UUID. “Modern Web
 Application” adalah identifikasi aplikasi. “Retrieved from Cache” muncul jika
-respons menyertakan `Age` yang valid atau `X-Cache: HIT`. Vercel masih menyajikan
-aset statis publik melalui cache platform meskipun header browser sudah `no-store`;
-header `Age`/status cache tidak dihapus untuk menyembunyikan temuan. HTML dan
+respons menyertakan `Age` yang valid atau `X-Cache: HIT`. Rewrite di `vercel.json`
+mengarahkan `/`, `/index`, `/admin`, dan `/config.js` ke Function dengan header
+`no-store` pada responsnya. `api/*.js` memilih berkas tetap melalui
+`lib/serve-public.cjs`; query tidak digunakan untuk memilih atau mengubah berkas.
+GET mengirim byte source asli, HEAD hanya header, dan metode lain ditolak dengan
+405. Tidak ada dependency tambahan. Setiap request memakai Function sehingga
+menambah pemakaian Function dan dapat menambah latensi dibanding aset statis.
+`includeFiles` memastikan ketiga berkas sumber masuk bundle Function.
+Header `Age`/status cache tidak dihapus untuk menyembunyikan temuan; verifikasi
+ulang respons production dengan permintaan berulang setelah deployment. HTML dan
 `config.js` publik tidak berisi sesi atau pesanan pembeli; respons data privat dari
 Supabase perlu dinilai tersendiri. Cache media Supabase dan header layanan eksternal
 diatur oleh layanan tersebut. Tidak ada push, deployment, atau migrasi database
