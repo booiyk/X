@@ -60,7 +60,8 @@ Unggahan baru dicatat pada draft asal. Membatalkan draft atau beralih tab/editor
 
 `vercel.json` menerapkan CSP, `X-Frame-Options: DENY`, `nosniff`, HSTS,
 `Referrer-Policy: no-referrer`, CORS untuk `https://x-official.vercel.app`, serta
-`no-store` untuk browser dan CDN pada seluruh path, termasuk `config.js` dan URL
+`no-store, no-cache, must-revalidate` untuk browser serta `no-store` untuk CDN
+pada seluruh path, termasuk `config.js` dan URL
 dengan query. Jika domain utama diganti, sesuaikan origin CORS. Header ini baru
 berlaku setelah perubahan diterapkan di Vercel; konfigurasi lokal tidak membuktikan
 header respons production atau perilaku cache Vercel sudah berubah.
@@ -91,12 +92,17 @@ header konfigurasi, memeriksa hash/form/SRI, dan menjalankan halaman asli di ser
 localhost memakai header tersebut. Backend memakai fixture dan koneksi eksternal
 diblokir. Tes ini memverifikasi CSP browser, bukan penerapan header oleh Vercel.
 
-Temuan timestamp dan komentar memerlukan nilai Evidence dari pemindai sebelum bisa
-dinyatakan selesai. Nama media lama memuat timestamp dan kunci anon publik memuat
+Komentar penanda bagian dashboard yang cocok dengan kata `ADMIN` pada aturan
+bawaan ZAP sudah dihapus. Temuan timestamp masih memerlukan nilai Evidence dari
+pemindai sebelum bisa dinyatakan selesai. Nama media lama memuat timestamp dan kunci anon publik memuat
 waktu JWT; jangan mengubah nama objek atau token secara kosmetik karena dapat
 memutus media/autentikasi. Unggahan baru sudah menggunakan UUID. “Modern Web
-Application” adalah identifikasi aplikasi; “Retrieved from Cache” perlu diperiksa
-ulang setelah deployment. Cache media Supabase dan header layanan eksternal
+Application” adalah identifikasi aplikasi. “Retrieved from Cache” muncul jika
+respons menyertakan `Age` yang valid atau `X-Cache: HIT`. Vercel masih menyajikan
+aset statis publik melalui cache platform meskipun header browser sudah `no-store`;
+header `Age`/status cache tidak dihapus untuk menyembunyikan temuan. HTML dan
+`config.js` publik tidak berisi sesi atau pesanan pembeli; respons data privat dari
+Supabase perlu dinilai tersendiri. Cache media Supabase dan header layanan eksternal
 diatur oleh layanan tersebut. Tidak ada push, deployment, atau migrasi database
 yang dijalankan oleh pengujian ini.
 

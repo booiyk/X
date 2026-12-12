@@ -19,7 +19,8 @@ test("security headers cover every path, including query requests and config.js"
   assert.equal(headers["Referrer-Policy"],"no-referrer");
   assert.match(headers["Strict-Transport-Security"],/^max-age=31536000$/);
   assert.equal(headers["Access-Control-Allow-Origin"],"https://x-official.vercel.app");
-  for(const key of ["Cache-Control","CDN-Cache-Control","Vercel-CDN-Cache-Control"])assert.equal(headers[key],"no-store");
+  assert.equal(headers["Cache-Control"],"no-store, no-cache, must-revalidate");
+  for(const key of ["CDN-Cache-Control","Vercel-CDN-Cache-Control"])assert.equal(headers[key],"no-store");
   for(const directive of ["default-src", "frame-ancestors", "object-src", "base-uri", "form-action", "script-src-attr"])assert.ok(csp.includes(directive+" 'none'"));
   assert.doesNotMatch(csp.split("; ").find(value=>value.startsWith("script-src ")),/unsafe-inline|unsafe-eval/);
 });
@@ -41,6 +42,13 @@ test("forms use POST and every third-party executable resource has SRI",()=>{
   const resources=[...html.matchAll(/<(?:script|link)\b[^>]*>/g)].map(([tag])=>tag).filter(tag=>tag.includes("https://")&&(/<script/.test(tag)||/rel="stylesheet"/.test(tag)));
   assert.equal(resources.length,1);
   for(const tag of resources){assert.match(tag,/integrity="sha384-[A-Za-z0-9+/=]+"/);assert.match(tag,/crossorigin="anonymous"/);}
+});
+
+test("application section comments do not contain ZAP default suspicious words",()=>{
+  const script=html.split("<script>")[1].split("</script>")[0];
+  const comments=script.split(String.fromCharCode(10)).filter(line=>line.trim().startsWith("/*")||line.trim().startsWith("//"));
+  const suspicious=/\b(?:TODO|FIXME|BUG|BUGS|XXX|QUERY|DB|ADMIN|ADMINISTRATOR|USER|USERNAME|SELECT|WHERE|FROM|LATER|DEBUG)\b/i;
+  for(const comment of comments)assert.doesNotMatch(comment,suspicious);
 });
 
 test("Chrome runs the application under CSP and blocks injected scripts and native form submissions",async()=>{
