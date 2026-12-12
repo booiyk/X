@@ -20,6 +20,9 @@ const handlers={
 const rewrites=JSON.parse(readFileSync(join(root,"vercel.json"),"utf8")).rewrites;
 
 test("public routes serve exact source bytes through non-cacheable Functions",async()=>{
+  const config=JSON.parse(readFileSync(join(root,"vercel.json"),"utf8"));
+  assert.equal(config.outputDirectory,"public","Root source files must not shadow Function rewrites");
+  for(const file of ["index.html","admin.html","config.js"])assert.equal(existsSync(join(root,config.outputDirectory,file)),false);
   const files={"/":"index.html","/index":"index.html","/admin":"admin.html","/config.js":"config.js"};
   const server=createServer((req,res)=>{
     const rule=rewrites.find(rule=>rule.source===new URL(req.url,"http://localhost").pathname);

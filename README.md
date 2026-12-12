@@ -109,6 +109,12 @@ menambah pemakaian Function dan dapat menambah latensi dibanding aset statis.
 `includeFiles` memastikan ketiga berkas sumber masuk bundle Function.
 `outputDirectory: public` membatasi aset statis ke direktori kosong `public/`,
 agar file sumber di root tidak mendahului rewrite Function.
+Verifikasi production pada 13 Desember 2026 memperoleh `MISS` dan `Age: 0`
+pada 12 GET berulang ke `/`, `/config.js`, `/admin`, dan `/index.html`;
+semua body cocok dengan source. Vercel tetap menambahkan `Age: 0`, sehingga
+aturan ZAP 10050-2 yang menerima nilai Age nonnegatif masih dapat muncul.
+Perubahan ini menghindari penggunaan ulang respons cache, bukan menjamin nol
+peringatan ZAP.
 Header `Age`/status cache tidak dihapus untuk menyembunyikan temuan; verifikasi
 ulang respons production dengan permintaan berulang setelah deployment. HTML dan
 `config.js` publik tidak berisi sesi atau pesanan pembeli; respons data privat dari
