@@ -1,0 +1,11 @@
+{
+  "name": "x-source-format",
+  "private": true,
+  "scripts": {
+    "write": "node run.cjs --write",
+    "check": "node run.cjs --check"
+  },
+  "devDependencies": {
+    "prettier": "3.6.2"
+  }
+}

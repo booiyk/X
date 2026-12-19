@@ -26,6 +26,10 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Periksa format sumber dan CSP
+        run: |
+          npm ci --ignore-scripts --prefix tools/format
+          npm --prefix tools/format run check
       - name: Siapkan Chrome dari runner
         shell: bash
         run: |
@@ -48,7 +52,7 @@ jobs:
         image: postgres:17
         env:
           POSTGRES_PASSWORD: fixture-only
-        ports: ["127.0.0.1:5432:5432"]
+        ports: ['127.0.0.1:5432:5432']
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s

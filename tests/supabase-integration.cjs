@@ -1,93 +1,260 @@
-const {readFileSync} = require('node:fs');
-const {join} = require('node:path');
-const {spawnSync} = require('node:child_process');
-const {createHash} = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const assert = require('node:assert/strict');
-const {customerInfo} = require('./orders-guard.cjs');
+const { customerInfo } = require('./orders-guard.cjs');
 
-function buildSQL(){
-  const schema=readFileSync(join(__dirname,'..','supabase.sql'),'utf8');
-  const migration=readFileSync(join(__dirname,'..','migrations','20261207_atomic_site_config.sql'),'utf8');
-  const siteRPC=/create or replace function public\.admin_set_site\([\s\S]*?grant execute on function public\.admin_set_site\(text,text\) to authenticated;/;
-  const schemaRPC=schema.match(siteRPC)?.[0],migrationRPC=migration.match(siteRPC)?.[0];
-  assert.ok(schemaRPC&&migrationRPC,'RPC Tampilan tersedia pada skema dan migrasi');
-  assert.equal(migrationRPC,schemaRPC,'RPC dan hak akses migrasi harus identik dengan skema');
-  const migrationBody=migration.match(/(?:^|\n)begin;\n([\s\S]*)\ncommit;\s*$/i)?.[1];
-  assert.ok(migrationBody,'Migrasi dibungkus BEGIN/COMMIT');
-  const orderMigration=readFileSync(join(__dirname,'..','migrations','20261207_order_rate_lock.sql'),'utf8');
-  const orderGuard=/create or replace function public\.orders_insert_guard\(\)[\s\S]*?\n\$\$;/i;
-  const schemaGuard=schema.match(orderGuard)?.[0],migrationGuard=orderMigration.match(orderGuard)?.[0];
-  assert.ok(schemaGuard&&migrationGuard,'Guard pesanan tersedia pada skema dan migrasi');
-  assert.equal(migrationGuard,schemaGuard,'Guard migrasi harus identik dengan skema');
-  const orderMigrationBody=orderMigration.match(/(?:^|\n)begin;\n([\s\S]*)\ncommit;\s*$/i)?.[1];
-  assert.ok(orderMigrationBody,'Migrasi pesanan dibungkus BEGIN/COMMIT');
-  const revisionMigration=readFileSync(join(__dirname,'..','migrations','20261207_record_revisions.sql'),'utf8');
-  const revisionBlock=/-- ===== Revisi editor atomik =====[\s\S]*?-- ===== Akhir revisi editor atomik =====/;
-  assert.ok(schema.match(revisionBlock)&&revisionMigration.match(revisionBlock),'Blok revisi tersedia pada schema dan migrasi');
-  assert.equal(revisionMigration.match(revisionBlock)[0],schema.match(revisionBlock)[0],'Revisi migrasi identik dengan schema');
-  const revisionMigrationBody=revisionMigration.match(/(?:^|\n)begin;\n([\s\S]*)\ncommit;\s*$/i)?.[1];
-  assert.ok(revisionMigrationBody,'Migrasi revisi dibungkus BEGIN/COMMIT');
-  const legacyGuard=schemaGuard.replace("  perform pg_advisory_xact_lock(hashtextextended('public.orders:minute-limit',0));\n",'');
-  assert.notEqual(legacyGuard,schemaGuard,'Fixture lama menghilangkan kunci batas pesanan');
-  const readiness=readFileSync(join(__dirname,'..','migrations','20261207_verify_readiness.sql'),'utf8');
-  assert.match(readiness,/\nbegin read only;\n/i,'Pemeriksaan kesiapan memakai transaksi read-only');
-  const readinessQuery=readiness.match(/with expected_functions\([\s\S]*?select check_name,ready from checks order by check_name;/)?.[0];
-  assert.ok(readinessQuery,'Query kesiapan tersedia tanpa wrapper transaksi');
-  const hashes=[...readiness.matchAll(/\('public\.([a-z_]+)\([^']*\)','([a-f0-9]{32})',/g)];
-  assert.equal(hashes.length,11,'Kesiapan memeriksa seluruh fungsi aplikasi dan media');
-  for(const [,name,hash] of hashes){
-    const body=schema.match(new RegExp('create or replace function public\\.'+name+'\\([\\s\\S]*?\\nas \\$\\$([\\s\\S]*?)\\$\\$;','i'))?.[1];
-    assert.ok(body,'Fungsi kesiapan tersedia pada skema: '+name);
-    assert.equal(hash,createHash('md5').update(body).digest('hex'),'Hash kesiapan mengikuti skema: '+name);
+function buildSQL() {
+  const schema = readFileSync(join(__dirname, '..', 'supabase.sql'), 'utf8');
+  const migration = readFileSync(
+    join(__dirname, '..', 'migrations', '20261207_atomic_site_config.sql'),
+    'utf8',
+  );
+  const siteRPC =
+    /create or replace function public\.admin_set_site\([\s\S]*?grant execute on function public\.admin_set_site\(text,text\) to authenticated;/;
+  const schemaRPC = schema.match(siteRPC)?.[0],
+    migrationRPC = migration.match(siteRPC)?.[0];
+  assert.ok(schemaRPC && migrationRPC, 'RPC Tampilan tersedia pada skema dan migrasi');
+  assert.equal(migrationRPC, schemaRPC, 'RPC dan hak akses migrasi harus identik dengan skema');
+  const migrationBody = migration.match(/(?:^|\n)begin;\n([\s\S]*)\ncommit;\s*$/i)?.[1];
+  assert.ok(migrationBody, 'Migrasi dibungkus BEGIN/COMMIT');
+  const orderMigration = readFileSync(
+    join(__dirname, '..', 'migrations', '20261207_order_rate_lock.sql'),
+    'utf8',
+  );
+  const orderGuard = /create or replace function public\.orders_insert_guard\(\)[\s\S]*?\n\$\$;/i;
+  const schemaGuard = schema.match(orderGuard)?.[0],
+    migrationGuard = orderMigration.match(orderGuard)?.[0];
+  assert.ok(schemaGuard && migrationGuard, 'Guard pesanan tersedia pada skema dan migrasi');
+  assert.equal(migrationGuard, schemaGuard, 'Guard migrasi harus identik dengan skema');
+  const orderMigrationBody = orderMigration.match(/(?:^|\n)begin;\n([\s\S]*)\ncommit;\s*$/i)?.[1];
+  assert.ok(orderMigrationBody, 'Migrasi pesanan dibungkus BEGIN/COMMIT');
+  const revisionMigration = readFileSync(
+    join(__dirname, '..', 'migrations', '20261207_record_revisions.sql'),
+    'utf8',
+  );
+  const revisionBlock =
+    /-- ===== Revisi editor atomik =====[\s\S]*?-- ===== Akhir revisi editor atomik =====/;
+  assert.ok(
+    schema.match(revisionBlock) && revisionMigration.match(revisionBlock),
+    'Blok revisi tersedia pada schema dan migrasi',
+  );
+  assert.equal(
+    revisionMigration.match(revisionBlock)[0],
+    schema.match(revisionBlock)[0],
+    'Revisi migrasi identik dengan schema',
+  );
+  const revisionMigrationBody = revisionMigration.match(
+    /(?:^|\n)begin;\n([\s\S]*)\ncommit;\s*$/i,
+  )?.[1];
+  assert.ok(revisionMigrationBody, 'Migrasi revisi dibungkus BEGIN/COMMIT');
+  const legacyGuard = schemaGuard.replace(
+    "  perform pg_advisory_xact_lock(hashtextextended('public.orders:minute-limit',0));\n",
+    '',
+  );
+  assert.notEqual(legacyGuard, schemaGuard, 'Fixture lama menghilangkan kunci batas pesanan');
+  const readiness = readFileSync(
+    join(__dirname, '..', 'migrations', '20261207_verify_readiness.sql'),
+    'utf8',
+  );
+  assert.match(
+    readiness,
+    /\nbegin read only;\n/i,
+    'Pemeriksaan kesiapan memakai transaksi read-only',
+  );
+  const readinessQuery = readiness.match(
+    /with expected_functions\([\s\S]*?select check_name,ready from checks order by check_name;/,
+  )?.[0];
+  assert.ok(readinessQuery, 'Query kesiapan tersedia tanpa wrapper transaksi');
+  const hashes = [...readiness.matchAll(/\('public\.([a-z_]+)\([^']*\)','([a-f0-9]{32})',/g)];
+  assert.equal(hashes.length, 11, 'Kesiapan memeriksa seluruh fungsi aplikasi dan media');
+  for (const [, name, hash] of hashes) {
+    const body = schema.match(
+      new RegExp(
+        'create or replace function public\\.' +
+          name +
+          '\\([\\s\\S]*?\\nas \\$\\$([\\s\\S]*?)\\$\\$;',
+        'i',
+      ),
+    )?.[1];
+    assert.ok(body, 'Fungsi kesiapan tersedia pada skema: ' + name);
+    assert.equal(
+      hash,
+      createHash('md5').update(body).digest('hex'),
+      'Hash kesiapan mengikuti skema: ' + name,
+    );
   }
-  for(const role of ['anon','authenticated'])for(const signature of ['public.media_url_path(text)','public.media_reference_paths(text,jsonb)']){
-    assert.ok(readiness.includes(`('${role}','${signature}',false)`),'Kesiapan memeriksa penolakan helper media: '+role+' '+signature);
-  }
-  const policyRegressions=[
-    ['alter policy "baca produk anon" on public.products using (true);','policy:public.products.baca produk anon','produk tersembunyi terbuka'],
-    ['alter policy "baca produk admin" on public.products using (true);','policy:public.products.baca produk admin','produk admin terbuka bagi nonadmin'],
-    ['alter policy "admin produk" on public.products with check (true);','policy:public.products.admin produk','tulis produk melewati admin'],
-    ['alter policy "baca arsip" on public.archive using (false);','policy:public.archive.baca arsip','baca arsip tidak sesuai'],
-    ['alter policy "admin arsip" on public.archive using (true);','policy:public.archive.admin arsip','tulis arsip melewati admin'],
-    ['alter policy "baca tampilan" on public.site using (false);','policy:public.site.baca tampilan','baca tampilan tidak sesuai'],
-    ['alter policy "pembeli buat pesanan" on public.orders with check (false);','policy:public.orders.pembeli buat pesanan','buat pesanan tidak sesuai'],
-    ['alter policy "admin pesanan" on public.orders using (true);','policy:public.orders.admin pesanan','baca pesanan terbuka bagi nonadmin'],
-    ['alter policy "audit tulis" on public.audit_log with check (true);','policy:public.audit_log.audit tulis','tulis audit melewati admin'],
-    ['alter policy "audit baca" on public.audit_log using (true);','policy:public.audit_log.audit baca','baca audit terbuka bagi nonadmin'],
-    ['alter policy "admin pesanan" on public.orders to anon,authenticated;','policy:public.orders.admin pesanan','role policy berubah'],
-    ['drop policy "audit tulis" on public.audit_log; create policy "audit tulis" on public.audit_log for all to authenticated using (public.is_admin()) with check (public.is_admin());','policy:public.audit_log.audit tulis','perintah policy berubah'],
-    ['drop policy "baca arsip" on public.archive; create policy "baca arsip" on public.archive as restrictive for select using (true);','policy:public.archive.baca arsip','jenis policy berubah'],
-    ['drop policy "baca produk admin" on public.products;','policy:public.products.baca produk admin','policy wajib hilang'],
-    ...['products','archive','site','orders','audit_log'].map(table=>[
+  for (const role of ['anon', 'authenticated'])
+    for (const signature of [
+      'public.media_url_path(text)',
+      'public.media_reference_paths(text,jsonb)',
+    ]) {
+      assert.ok(
+        readiness.includes(`('${role}','${signature}',false)`),
+        'Kesiapan memeriksa penolakan helper media: ' + role + ' ' + signature,
+      );
+    }
+  const policyRegressions = [
+    [
+      'alter policy "baca produk anon" on public.products using (true);',
+      'policy:public.products.baca produk anon',
+      'produk tersembunyi terbuka',
+    ],
+    [
+      'alter policy "baca produk admin" on public.products using (true);',
+      'policy:public.products.baca produk admin',
+      'produk admin terbuka bagi nonadmin',
+    ],
+    [
+      'alter policy "admin produk" on public.products with check (true);',
+      'policy:public.products.admin produk',
+      'tulis produk melewati admin',
+    ],
+    [
+      'alter policy "baca arsip" on public.archive using (false);',
+      'policy:public.archive.baca arsip',
+      'baca arsip tidak sesuai',
+    ],
+    [
+      'alter policy "admin arsip" on public.archive using (true);',
+      'policy:public.archive.admin arsip',
+      'tulis arsip melewati admin',
+    ],
+    [
+      'alter policy "baca tampilan" on public.site using (false);',
+      'policy:public.site.baca tampilan',
+      'baca tampilan tidak sesuai',
+    ],
+    [
+      'alter policy "pembeli buat pesanan" on public.orders with check (false);',
+      'policy:public.orders.pembeli buat pesanan',
+      'buat pesanan tidak sesuai',
+    ],
+    [
+      'alter policy "admin pesanan" on public.orders using (true);',
+      'policy:public.orders.admin pesanan',
+      'baca pesanan terbuka bagi nonadmin',
+    ],
+    [
+      'alter policy "audit tulis" on public.audit_log with check (true);',
+      'policy:public.audit_log.audit tulis',
+      'tulis audit melewati admin',
+    ],
+    [
+      'alter policy "audit baca" on public.audit_log using (true);',
+      'policy:public.audit_log.audit baca',
+      'baca audit terbuka bagi nonadmin',
+    ],
+    [
+      'alter policy "admin pesanan" on public.orders to anon,authenticated;',
+      'policy:public.orders.admin pesanan',
+      'role policy berubah',
+    ],
+    [
+      'drop policy "audit tulis" on public.audit_log; create policy "audit tulis" on public.audit_log for all to authenticated using (public.is_admin()) with check (public.is_admin());',
+      'policy:public.audit_log.audit tulis',
+      'perintah policy berubah',
+    ],
+    [
+      'drop policy "baca arsip" on public.archive; create policy "baca arsip" on public.archive as restrictive for select using (true);',
+      'policy:public.archive.baca arsip',
+      'jenis policy berubah',
+    ],
+    [
+      'drop policy "baca produk admin" on public.products;',
+      'policy:public.products.baca produk admin',
+      'policy wajib hilang',
+    ],
+    ...['products', 'archive', 'site', 'orders', 'audit_log'].map((table) => [
       `create policy "fixture unexpected" on public.${table} for select to anon using (true);`,
-      `policy:public.${table}.unexpected_permissive_closed`,`policy tambahan membuka ${table} bagi anon`
+      `policy:public.${table}.unexpected_permissive_closed`,
+      `policy tambahan membuka ${table} bagi anon`,
     ]),
-    ['create policy "fixture authenticated" on public.orders for select to authenticated using (true);','policy:public.orders.unexpected_permissive_closed','policy tambahan membuka pesanan bagi authenticated'],
-    ['create policy "fixture public" on public.audit_log for select using (true);','policy:public.audit_log.unexpected_permissive_closed','policy tambahan berlaku bagi PUBLIC'],
-    ['create role readiness_reader; grant readiness_reader to anon; create policy "fixture inherited" on public.orders for select to readiness_reader using (true);','policy:public.orders.unexpected_permissive_closed','policy role turunan membuka pesanan'],
-    ['alter policy "media cleanup delete guard" on storage.objects using (true);','policy:storage.objects.media cleanup delete guard','guard Storage dilonggarkan'],
-    ['alter role anon bypassrls;','role:anon.rls_enforced','anon melewati RLS'],
-    ['alter role authenticated superuser;','role:authenticated.rls_enforced','authenticated menjadi superuser']
-  ].map(([change,check,label])=>`savepoint readiness_policy;
+    [
+      'create policy "fixture authenticated" on public.orders for select to authenticated using (true);',
+      'policy:public.orders.unexpected_permissive_closed',
+      'policy tambahan membuka pesanan bagi authenticated',
+    ],
+    [
+      'create policy "fixture public" on public.audit_log for select using (true);',
+      'policy:public.audit_log.unexpected_permissive_closed',
+      'policy tambahan berlaku bagi PUBLIC',
+    ],
+    [
+      'create role readiness_reader; grant readiness_reader to anon; create policy "fixture inherited" on public.orders for select to readiness_reader using (true);',
+      'policy:public.orders.unexpected_permissive_closed',
+      'policy role turunan membuka pesanan',
+    ],
+    [
+      'alter policy "media cleanup delete guard" on storage.objects using (true);',
+      'policy:storage.objects.media cleanup delete guard',
+      'guard Storage dilonggarkan',
+    ],
+    ['alter role anon bypassrls;', 'role:anon.rls_enforced', 'anon melewati RLS'],
+    [
+      'alter role authenticated superuser;',
+      'role:authenticated.rls_enforced',
+      'authenticated menjadi superuser',
+    ],
+  ]
+    .map(
+      ([change, check, label]) => `savepoint readiness_policy;
 ${change}
 select pg_temp.check_result((select not ready from pg_temp.readiness() where check_name='${check}'),'kesiapan mendeteksi ${label}');
 rollback to savepoint readiness_policy;
-release savepoint readiness_policy;`).join('\n');
-  const adminRegressions=[
-    ['select true;','sql security definer stable','admin selalu true'],
-    ["select exists(select 1 from auth.users where id=auth.uid() and email='custom@example.invalid') or true;",'sql security definer stable','kondisi admin dilewati'],
-    ["select exists(select 1 from auth.users where id=auth.uid() and email='custom@example.invalid'); select true;",'sql security definer stable','statement tambahan pada admin'],
-    ["select auth.uid() is not null;",'sql security definer stable','definisi admin kustom belum ditinjau'],
-    ["begin return true; end;",'plpgsql security definer stable','bahasa fungsi admin berubah'],
-    ["select exists(select 1 from auth.users where id=auth.uid() and email='custom@example.invalid');",'sql security invoker stable','fungsi admin bukan security definer'],
-    ["select exists(select 1 from auth.users where id=auth.uid() and email='custom@example.invalid');",'sql security definer volatile','volatilitas fungsi admin berubah'],
-    ["select exists(select 1 from auth.users where id=auth.uid() and email='custom@example.invalid');",'sql security definer stable set search_path=public,pg_catalog','search_path admin belum ditinjau']
-  ].map(([body,attributes,label])=>`savepoint readiness_admin;
+release savepoint readiness_policy;`,
+    )
+    .join('\n');
+  const adminRegressions = [
+    ['select true;', 'sql security definer stable', 'admin selalu true'],
+    [
+      "select exists(select 1 from auth.users where id=auth.uid() and email='custom@example.invalid') or true;",
+      'sql security definer stable',
+      'kondisi admin dilewati',
+    ],
+    [
+      "select exists(select 1 from auth.users where id=auth.uid() and email='custom@example.invalid'); select true;",
+      'sql security definer stable',
+      'statement tambahan pada admin',
+    ],
+    [
+      'select auth.uid() is not null;',
+      'sql security definer stable',
+      'definisi admin kustom belum ditinjau',
+    ],
+    ['begin return true; end;', 'plpgsql security definer stable', 'bahasa fungsi admin berubah'],
+    [
+      "select exists(select 1 from auth.users where id=auth.uid() and email='custom@example.invalid');",
+      'sql security invoker stable',
+      'fungsi admin bukan security definer',
+    ],
+    [
+      "select exists(select 1 from auth.users where id=auth.uid() and email='custom@example.invalid');",
+      'sql security definer volatile',
+      'volatilitas fungsi admin berubah',
+    ],
+    [
+      "select exists(select 1 from auth.users where id=auth.uid() and email='custom@example.invalid');",
+      'sql security definer stable set search_path=public,pg_catalog',
+      'search_path admin belum ditinjau',
+    ],
+  ]
+    .map(
+      ([body, attributes, label]) => `savepoint readiness_admin;
 create or replace function public.is_admin() returns boolean language ${attributes} as $admin_fixture$${body}$admin_fixture$;
 select pg_temp.check_result((select not ready from pg_temp.readiness() where check_name='admin:definition_matches'),'kesiapan mendeteksi ${label}');
 rollback to savepoint readiness_admin;
-release savepoint readiness_admin;`).join('\n');
-  const payload=JSON.stringify({no:'TEST-RPC',items:[{id:'public',n:'Nama palsu',p:1,z:'M',q:1}],ship:25000,total:125000,info:customerInfo});
+release savepoint readiness_admin;`,
+    )
+    .join('\n');
+  const payload = JSON.stringify({
+    no: 'TEST-RPC',
+    items: [{ id: 'public', n: 'Nama palsu', p: 1, z: 'M', q: 1 }],
+    ship: 25000,
+    total: 125000,
+    info: customerInfo,
+  });
   return `begin;
 do $$ begin
   if not exists(select 1 from pg_roles where rolname='anon') then create role anon; end if;
@@ -113,7 +280,7 @@ insert into auth.users values
   ('00000000-0000-0000-0000-000000000002','customer@example.invalid');
 insert into public.products(id,n,p,hidden) values('public','Nama asli',100000,false),('hidden','Tersembunyi',100000,true);
 create temporary table test_payload(payload jsonb);
-insert into test_payload values('${payload.replaceAll("'","''")}'::jsonb);
+insert into test_payload values('${payload.replaceAll("'", "''")}'::jsonb);
 grant select on test_payload to anon,authenticated;
 create function pg_temp.check_result(ok boolean,label text) returns void language plpgsql as $$
 begin
@@ -372,15 +539,27 @@ rollback;
 `;
 }
 
-if(require.main===module){
-  const database=process.argv[2];
-  if(!database||!/^[a-zA-Z][a-zA-Z0-9_]*_test$/.test(database)){
-    console.error('Pakai database test kosong: node tests/supabase-integration.cjs <nama_database_test>');
-    process.exitCode=1;
-  }else{
-    const result=spawnSync('psql',['--no-psqlrc','--no-password','--dbname',database,'--set','ON_ERROR_STOP=1'],{input:buildSQL(),encoding:'utf8'});
-    if(result.error){console.error('Tidak dapat menjalankan psql: '+result.error.code);process.exitCode=1;}
-    else{process.stdout.write(result.stdout||'');process.stderr.write(result.stderr||'');process.exitCode=result.status??1;}
+if (require.main === module) {
+  const database = process.argv[2];
+  if (!database || !/^[a-zA-Z][a-zA-Z0-9_]*_test$/.test(database)) {
+    console.error(
+      'Pakai database test kosong: node tests/supabase-integration.cjs <nama_database_test>',
+    );
+    process.exitCode = 1;
+  } else {
+    const result = spawnSync(
+      'psql',
+      ['--no-psqlrc', '--no-password', '--dbname', database, '--set', 'ON_ERROR_STOP=1'],
+      { input: buildSQL(), encoding: 'utf8' },
+    );
+    if (result.error) {
+      console.error('Tidak dapat menjalankan psql: ' + result.error.code);
+      process.exitCode = 1;
+    } else {
+      process.stdout.write(result.stdout || '');
+      process.stderr.write(result.stderr || '');
+      process.exitCode = result.status ?? 1;
+    }
   }
 }
-module.exports={buildSQL};
+module.exports = { buildSQL };
