@@ -23,7 +23,7 @@ async function run(){
       end $$;
       create schema auth; create schema storage;
       create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
-      create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
+      create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
       create table storage.buckets(id text primary key,name text,public boolean);
       create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text,name text,metadata jsonb);
       alter table storage.objects enable row level security;
@@ -32,6 +32,8 @@ async function run(){
       ${sql('migrations/20261219_commerce_v2.sql')}
       ${sql('migrations/20261219_commerce_v2.sql')}
       ${sql('migrations/20261220_store.sql')}
+      ${sql('migrations/20261222_client_services.sql')}
+      select hdv_internal.capture_store();
     `);
     const item={id:'A',n:'Tee',p:100000,z:'M',q:1};
     const make=(items=[item],ship=25000,info=customerInfo)=>{
@@ -86,6 +88,24 @@ async function run(){
     assert.equal(await stock(),1);
     await a.query("insert into shipments select id,'JNE','123' from orders where request_id=$1",[delivery[0]]);
     assert.equal((await b.query('select track_purchase($1,$2) as result',[delivery[1].no,customerInfo.email])).rows[0].result.tracking,'123');
+    for(const status of ['lunas','diproses','dikirim','selesai'])await set(delivery,status);
+    const customer=randomUUID(),staff=randomUUID();
+    await a.query('insert into auth.users values($1,$2,now()),($3,$4,now())',[customer,customerInfo.email,staff,'staff@example.invalid']);
+    await b.query("reset role;set role authenticated");
+    const login=uid=>b.query("select set_config('request.jwt.claim.sub',$1,false)",[uid]);
+    await login(customer);
+    await b.query("select open_case($1,'ulasan','Bagus','A',5,null)",[delivery[1].no]);
+    await b.query("select open_case($1,'tukar','Ukuran M')",[delivery[1].no]);
+    assert.equal((await b.query("select product_reviews('A') as reviews")).rows[0].reviews.length,0);
+    await a.query("insert into store_team(email) values('staff@example.invalid')");
+    await login(staff);
+    assert.equal((await b.query('select count(*) n from store_cases')).rows[0].n,'2');
+    await b.query("update store_cases set state='disetujui' where kind='ulasan'");
+    assert.equal((await b.query("select product_reviews('A') as reviews")).rows[0].reviews[0].stars,5);
+    await a.query('delete from store_team');
+    assert.equal((await b.query('select count(*) n from store_cases')).rows[0].n,'0');
+    await a.query('select hdv_internal.capture_store()');
+    assert.equal((await a.query('select count(*) n from hdv_internal.snapshots')).rows[0].n,'1');
     console.log('PASS stock, concurrent orders, retries, rates, payment, shipping, returns');
   }finally{
     await Promise.all([a.end(),b.end()]);
