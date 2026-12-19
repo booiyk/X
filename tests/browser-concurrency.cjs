@@ -239,6 +239,18 @@ async function main(){
       assert.equal(await tab.evaluate('document.querySelector("#shop").textContent.includes("Browser fixture live")'),true);
       assert.equal(await tab.evaluate('document.documentElement.scrollWidth<=390'),true);
     });
+    await scenario('mobile suggestions, complementary items and seven-day report',async contextId=>{
+      const tab=await page(contextId);
+      await tab.send('Emulation.setDeviceMetricsOverride',{width:360,height:800,deviceScaleFactor:2,mobile:true});
+      await tab.send('Emulation.setCPUThrottlingRate',{rate:4});
+      await tab.app("ITEMS.find(i=>i.id==='next').c='tas';location.hash='#/pria/rtw';route(true)");
+      await until(()=>tab.evaluate('!!document.querySelector("#sq")'),'search ready');
+      await tab.evaluate("document.querySelector('#sq').value='next';document.querySelector('#sq').dispatchEvent(new Event('input',{bubbles:true}))");
+      assert.equal(await tab.evaluate("document.querySelector('#matches a').getAttribute('href')"),'#/p/next');
+      await tab.app("location.hash='#/p/live';route(true)");
+      assert.equal(await tab.evaluate("document.querySelector('#pdp').textContent.includes('Complete the Look')"),true);
+      assert.equal(await tab.app("weekChart(new Map()).split('week').length-1"),7);
+    });
     await scenario('quick view, size guidance, history and print preview',async contextId=>{
       const tab=await page(contextId);
       await tab.app("location.hash='#/pria/rtw';route(true)");
@@ -438,6 +450,7 @@ async function main(){
       const first=await page(contextId),other=await page(contextId);
       await preparePayment(first,[{id:'live',z:'M',q:1}]);await submit(first);
       await until(()=>first.app('step===4'),'first order confirmed');
+      assert.equal(await first.evaluate("document.querySelector('#checkout').textContent.includes('12 jam')"),true);
       const receipt=await first.evaluate('JSON.parse(localStorage.getItem("x_order_result"))');
       await addProduct(other,'next');await waitForQuantity(other,'next',1);
       await preparePayment(other,await other.app('readCart()'));await submit(other);
