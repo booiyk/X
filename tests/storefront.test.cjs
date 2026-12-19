@@ -417,7 +417,7 @@ for(const succeeds of [true,false])test(`checkout handles a saved or rejected or
   app.storage.set('x_cart',app.evaluate('JSON.stringify(cart)'));
   const checkout=app.elements.get('#checkout');checkout.hidden=false;
   const contact=new app.Element('f1');
-  contact.entries=[['email','customer@example.invalid'],['ln','Pembeli uji'],['country','Indonesia'],['address','Alamat uji'],['city','Kota uji'],['prov','Bali'],['zip','12345'],['phone','0000000000']];
+  contact.entries=[['email','customer@example.invalid'],['ln','Pembeli uji'],['country','Indonesia'],['address','Alamat uji'],['city','Kota Denpasar'],['prov','Bali'],['zip','12345'],['phone','0000000000']];
   await checkout.emit('submit',contact);
   assert.equal(app.evaluate('step'),2);
   const shipping=new app.Element('f2');shipping.entries=[['ship','60000']];
@@ -458,7 +458,7 @@ async function waitFor(predicate){
 }
 
 function checkoutAtPayment(app){
-  app.evaluate(`LOADED=true;ITEMS=[${JSON.stringify(product)}];cart=[{id:'live',z:'M',q:1}];step=3;info={email:'customer@example.invalid',ln:'Pembeli uji',address:'Alamat uji',city:'Kota uji',prov:'Bali',zip:'12345',phone:'0000000000',country:'Indonesia'}`);
+  app.evaluate(`LOADED=true;ITEMS=[${JSON.stringify(product)}];cart=[{id:'live',z:'M',q:1}];step=3;info={email:'customer@example.invalid',ln:'Pembeli uji',address:'Alamat uji',city:'Kota Denpasar',prov:'Bali',zip:'12345',phone:'0000000000',country:'Indonesia'}`);
   if(!app.storage.has('x_cart'))app.storage.set('x_cart',app.evaluate('JSON.stringify(cart)'));
   app.elements.get('#checkout').hidden=false;
   const form=new app.Element('f3');form.entries=[['pay','QRIS']];
@@ -1440,4 +1440,49 @@ test('V2 uses province overrides and blocks destinations without a rate',()=>{
   assert.equal(app.evaluate('shippingOptions()[0][1]'),32000);
   app.evaluate("info.country='Malaysia'");
   assert.equal(app.evaluate('shippingOptions().length'),0);
+});
+
+test('checkout accepts a one-word full name while retaining the legacy order schema',()=>{
+  const app=boot();
+  const form=new app.Element('f1');form.entries=[['fullName','  Sari  ']];
+  app.context.testForm=form;
+  app.evaluate("info={fn:'Nama',ln:'Lama'}");
+  const result=JSON.parse(app.evaluate('JSON.stringify(readCheckoutInfo(testForm))'));
+  assert.equal(result.ln,'Sari');
+  assert.equal(result.fn,'');
+  assert.equal(result.fullName,undefined);
+});
+
+test('expired or pre-TTL checkout drafts are discarded without deleting a pending purchase',()=>{
+  const pending={requestId:'recovery',order:{items:[{id:'live'}],info:{email:'pending@example.invalid'},ship:25000}};
+  for(const data of [{},{expiresAt:Date.now()-10}]){
+    const app=boot({stored:{x_co:JSON.stringify({step:3,info:{email:'old@example.invalid'},...data}),x_order_pending:JSON.stringify(pending)}});
+    assert.equal(app.storage.has('x_co'),false);
+    assert.equal(app.evaluate('info.email'),'pending@example.invalid');
+    assert.equal(app.evaluate('pendingOrder.requestId'),'recovery');
+  }
+});
+
+test('rendering an unchanged draft does not extend its retention',()=>{
+  const app=boot({stored:{x_cart:JSON.stringify([{id:'live',z:'M',q:1}])}});
+  app.evaluate("LOADED=true;info=normalizeLocality({email:'draft@example.invalid'});saveCo()");
+  const stored=app.storage.get('x_co');
+  app.evaluate('renderCo();saveCo()');
+  assert.equal(app.storage.get('x_co'),stored);
+  const remaining=JSON.parse(stored).expiresAt-Date.now();
+  assert.ok(remaining>86390000&&remaining<=86400000);
+});
+
+test('clear draft resets checkout fields but does not remove the cart or opt-in saved address',async()=>{
+  const raw=JSON.stringify([{id:'live',z:'M',q:1}]);
+  const saved=JSON.stringify([{ln:'Opt in'}]);
+  const app=boot({stored:{x_cart:raw,hdv_address:saved}});
+  app.evaluate("LOADED=true;step=1;info={email:'draft@example.invalid'};saveCo()");
+  const button=new app.Element('clearCheckoutDraft');
+  button.closest=selector=>selector==='#clearCheckoutDraft'?button:null;
+  await app.elements.get('#checkout').emit('click',button);
+  assert.equal(app.storage.has('x_co'),false);
+  assert.equal(app.evaluate('info.email'),undefined);
+  assert.equal(app.storage.get('x_cart'),raw);
+  assert.equal(app.storage.get('hdv_address'),saved);
 });

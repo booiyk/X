@@ -1113,11 +1113,11 @@ document.addEventListener('click',e=>{
  if(t.id==='metricsOpt'){const yes=localStorage.getItem('hdv_metrics')!=='yes';localStorage.setItem('hdv_metrics',yes?'yes':'no');t.textContent=yes?'Matikan analitik keranjang':'Aktifkan analitik keranjang'}
  if(t.id==='addressSave'){
   const f=$('#f1'),obj=readCheckoutInfo(f);
-  const address=Object.fromEntries(['fn','ln','address','apt','city','country','prov','zip','phone'].map(k=>[k,obj[k]]));
+  const address=Object.fromEntries(['fn','ln','address','apt','city','country','prov','districtCode','district','villageCode','village','zip','phone'].map(k=>[k,obj[k]]));
   t.textContent=put('hdv_address',[address])?'Alamat tersimpan':'Gagal menyimpan';
  }
  if(t.id==='addressDelete'){localStorage.removeItem('hdv_address');t.textContent='Alamat dihapus'}
- if(t.id==='addressUse'){info={...readCheckoutInfo($('#f1')),...savedList('hdv_address')[0]};$('#f1').remove();renderCo()}
+ if(t.id==='addressUse'){info=normalizeLocality({...readCheckoutInfo($('#f1')),...lowerRegionState('','','',''),...savedList('hdv_address')[0]});renderCo(true)}
 });
 
 let curG='pria',curC='baru',sortBy='new',fopen=false,q='';
@@ -1755,9 +1755,25 @@ function renderKr(g){
 /* ===== checkout ===== */
 let holdDeadline=null;
 let step=1,info={},ship=25000,orderNo='',payErr='',placingOrder=false;
-try{const c=localStorage.getItem('x_co');if(c){const o=JSON.parse(c);if(o&&typeof o==='object'){if(o.step>=1&&o.step<=3)step=o.step;if(o.info&&typeof o.info==='object')info=o.info;if(Number.isSafeInteger(o.ship)&&o.ship>0)ship=o.ship}}}catch(e){}
-function saveCo(){try{localStorage.setItem('x_co',JSON.stringify({step,info,ship}))}catch(e){}}
-function clearCo(){try{localStorage.removeItem('x_co')}catch(e){}}
+const checkoutDraftKey='x_co',checkoutDraftTTL=86400000;
+let lastDraftState='';
+try{
+  const draft=JSON.parse(localStorage.getItem(checkoutDraftKey)||'null');
+  if(draft&&Number.isFinite(draft.expiresAt)&&draft.expiresAt>Date.now()&&draft.expiresAt<=Date.now()+checkoutDraftTTL){
+    if(Number.isInteger(draft.step)&&draft.step>=1&&draft.step<=3)step=draft.step;
+    if(draft.info&&typeof draft.info==='object'&&!Array.isArray(draft.info))info=draft.info;
+    if(Number.isSafeInteger(draft.ship)&&draft.ship>0)ship=draft.ship;
+    lastDraftState=JSON.stringify({step,info,ship});
+  }else if(draft!==null)localStorage.removeItem(checkoutDraftKey);
+}catch(e){try{localStorage.removeItem(checkoutDraftKey)}catch{}}
+function saveCo(){
+  if(pendingOrder)return; // Submitted orders use their own idempotency record.
+  if(step===1&&!Object.values(info).some(Boolean)){clearCo();return}
+  const next=JSON.stringify({step,info,ship});
+  if(next===lastDraftState)return;
+  try{localStorage.setItem(checkoutDraftKey,JSON.stringify({step,info,ship,expiresAt:Date.now()+checkoutDraftTTL}));lastDraftState=next}catch(e){}
+}
+function clearCo(){lastDraftState='';try{localStorage.removeItem(checkoutDraftKey)}catch(e){}}
 let pendingOrder=null;
 function readPendingOrder(){
   const saved=JSON.parse(localStorage.getItem('x_order_pending')||'null');
@@ -1780,8 +1796,14 @@ async function checkoutFingerprint(items,details,cost){
 function clearPendingOrder(){pendingOrder=null;try{localStorage.removeItem('x_order_pending')}catch(e){}}
 function readCheckoutInfo(form){
   const fd=new FormData(form),v=Object.fromEntries(fd);
+  if(fd.has('fullName')){v.fn='';v.ln=String(fd.get('fullName')||'').trim();delete v.fullName}
   v.news=fd.has('news');v.alerts=fd.has('alerts');
-  return {...info,...v};
+  const merged={...info,...v};
+  if(!isDomestic(merged.country))return normalizeLocality(merged);
+  const samePlace=merged.prov===info.prov&&merged.city===info.city;
+  const district=v.districtCode??(samePlace?info.districtCode:'');
+  const village=district===info.districtCode?(v.villageCode??(samePlace?info.villageCode:'')):'';
+  return normalizeLocality({...merged,districtCode:district,villageCode:village});
 }
 let lastStepRendered=null;
 let rates=null,gateway=null,onlineReceipt=false;
@@ -1819,16 +1841,102 @@ async function handlePayment(button){
   finally{button.disabled=false}
 }
 const PAY=['Transfer bank / virtual account','QRIS','Kartu kredit atau debit'];
-const PROV=['Aceh','Sumatera Utara','Sumatera Barat','Riau','Kepulauan Riau','Jambi','Bangka Belitung','Bengkulu','Sumatera Selatan','Lampung','DKI Jakarta','Jawa Barat','Banten','Jawa Tengah','DI Yogyakarta','Jawa Timur','Bali','Nusa Tenggara Barat','Nusa Tenggara Timur','Kalimantan Barat','Kalimantan Tengah','Kalimantan Selatan','Kalimantan Timur','Kalimantan Utara','Sulawesi Utara','Gorontalo','Sulawesi Tengah','Sulawesi Barat','Sulawesi Selatan','Sulawesi Tenggara','Maluku','Maluku Utara','Papua','Papua Barat','Papua Barat Daya','Papua Tengah','Papua Pegunungan','Papua Selatan'];
+const REGION_CITIES={"Aceh":[["11.01","Kabupaten Aceh Selatan"],["11.02","Kabupaten Aceh Tenggara"],["11.03","Kabupaten Aceh Timur"],["11.04","Kabupaten Aceh Tengah"],["11.05","Kabupaten Aceh Barat"],["11.06","Kabupaten Aceh Besar"],["11.07","Kabupaten Pidie"],["11.08","Kabupaten Aceh Utara"],["11.09","Kabupaten Simeulue"],["11.10","Kabupaten Aceh Singkil"],["11.11","Kabupaten Bireuen"],["11.12","Kabupaten Aceh Barat Daya"],["11.13","Kabupaten Gayo Lues"],["11.14","Kabupaten Aceh Jaya"],["11.15","Kabupaten Nagan Raya"],["11.16","Kabupaten Aceh Tamiang"],["11.17","Kabupaten Bener Meriah"],["11.18","Kabupaten Pidie Jaya"],["11.71","Kota Banda Aceh"],["11.72","Kota Sabang"],["11.73","Kota Lhokseumawe"],["11.74","Kota Langsa"],["11.75","Kota Subulussalam"]],"Sumatera Utara":[["12.01","Kabupaten Tapanuli Tengah"],["12.02","Kabupaten Tapanuli Utara"],["12.03","Kabupaten Tapanuli Selatan"],["12.04","Kabupaten Nias"],["12.05","Kabupaten Langkat"],["12.06","Kabupaten Karo"],["12.07","Kabupaten Deli Serdang"],["12.08","Kabupaten Simalungun"],["12.09","Kabupaten Asahan"],["12.10","Kabupaten Labuhanbatu"],["12.11","Kabupaten Dairi"],["12.12","Kabupaten Toba"],["12.13","Kabupaten Mandailing Natal"],["12.14","Kabupaten Nias Selatan"],["12.15","Kabupaten Pakpak Bharat"],["12.16","Kabupaten Humbang Hasundutan"],["12.17","Kabupaten Samosir"],["12.18","Kabupaten Serdang Bedagai"],["12.19","Kabupaten Batu Bara"],["12.20","Kabupaten Padang Lawas Utara"],["12.21","Kabupaten Padang Lawas"],["12.22","Kabupaten Labuhanbatu Selatan"],["12.23","Kabupaten Labuhanbatu Utara"],["12.24","Kabupaten Nias Utara"],["12.25","Kabupaten Nias Barat"],["12.71","Kota Medan"],["12.72","Kota Pematangsiantar"],["12.73","Kota Sibolga"],["12.74","Kota Tanjungbalai"],["12.75","Kota Binjai"],["12.76","Kota Tebing Tinggi"],["12.77","Kota Padangsidimpuan"],["12.78","Kota Gunungsitoli"]],"Sumatera Barat":[["13.01","Kabupaten Pesisir Selatan"],["13.02","Kabupaten Solok"],["13.03","Kabupaten Sijunjung"],["13.04","Kabupaten Tanah Datar"],["13.05","Kabupaten Padang Pariaman"],["13.06","Kabupaten Agam"],["13.07","Kabupaten Lima Puluh Kota"],["13.08","Kabupaten Pasaman"],["13.09","Kabupaten Kepulauan Mentawai"],["13.10","Kabupaten Dharmasraya"],["13.11","Kabupaten Solok Selatan"],["13.12","Kabupaten Pasaman Barat"],["13.71","Kota Padang"],["13.72","Kota Solok"],["13.73","Kota Sawahlunto"],["13.74","Kota Padang Panjang"],["13.75","Kota Bukittinggi"],["13.76","Kota Payakumbuh"],["13.77","Kota Pariaman"]],"Riau":[["14.01","Kabupaten Kampar"],["14.02","Kabupaten Indragiri Hulu"],["14.03","Kabupaten Bengkalis"],["14.04","Kabupaten Indragiri Hilir"],["14.05","Kabupaten Pelalawan"],["14.06","Kabupaten Rokan Hulu"],["14.07","Kabupaten Rokan Hilir"],["14.08","Kabupaten Siak"],["14.09","Kabupaten Kuantan Singingi"],["14.10","Kabupaten Kepulauan Meranti"],["14.71","Kota Pekanbaru"],["14.72","Kota Dumai"]],"Jambi":[["15.01","Kabupaten Kerinci"],["15.02","Kabupaten Merangin"],["15.03","Kabupaten Sarolangun"],["15.04","Kabupaten Batanghari"],["15.05","Kabupaten Muaro Jambi"],["15.06","Kabupaten Tanjung Jabung Barat"],["15.07","Kabupaten Tanjung Jabung Timur"],["15.08","Kabupaten Bungo"],["15.09","Kabupaten Tebo"],["15.71","Kota Jambi"],["15.72","Kota Sungai Penuh"]],"Sumatera Selatan":[["16.01","Kabupaten Ogan Komering Ulu"],["16.02","Kabupaten Ogan Komering Ilir"],["16.03","Kabupaten Muara Enim"],["16.04","Kabupaten Lahat"],["16.05","Kabupaten Musi Rawas"],["16.06","Kabupaten Musi Banyuasin"],["16.07","Kabupaten Banyuasin"],["16.08","Kabupaten Ogan Komering Ulu Timur"],["16.09","Kabupaten Ogan Komering Ulu Selatan"],["16.10","Kabupaten Ogan Ilir"],["16.11","Kabupaten Empat Lawang"],["16.12","Kabupaten Penukal Abab Lematang Ilir"],["16.13","Kabupaten Musi Rawas Utara"],["16.71","Kota Palembang"],["16.72","Kota Pagar Alam"],["16.73","Kota Lubuk Linggau"],["16.74","Kota Prabumulih"]],"Bengkulu":[["17.01","Kabupaten Bengkulu Selatan"],["17.02","Kabupaten Rejang Lebong"],["17.03","Kabupaten Bengkulu Utara"],["17.04","Kabupaten Kaur"],["17.05","Kabupaten Seluma"],["17.06","Kabupaten Mukomuko"],["17.07","Kabupaten Lebong"],["17.08","Kabupaten Kepahiang"],["17.09","Kabupaten Bengkulu Tengah"],["17.71","Kota Bengkulu"]],"Lampung":[["18.01","Kabupaten Lampung Selatan"],["18.02","Kabupaten Lampung Tengah"],["18.03","Kabupaten Lampung Utara"],["18.04","Kabupaten Lampung Barat"],["18.05","Kabupaten Tulang Bawang"],["18.06","Kabupaten Tanggamus"],["18.07","Kabupaten Lampung Timur"],["18.08","Kabupaten Way Kanan"],["18.09","Kabupaten Pesawaran"],["18.10","Kabupaten Pringsewu"],["18.11","Kabupaten Mesuji"],["18.12","Kabupaten Tulang Bawang Barat"],["18.13","Kabupaten Pesisir Barat"],["18.71","Kota Bandar Lampung"],["18.72","Kota Metro"]],"Kepulauan Bangka Belitung":[["19.01","Kabupaten Bangka"],["19.02","Kabupaten Belitung"],["19.03","Kabupaten Bangka Selatan"],["19.04","Kabupaten Bangka Tengah"],["19.05","Kabupaten Bangka Barat"],["19.06","Kabupaten Belitung Timur"],["19.71","Kota Pangkal Pinang"]],"Kepulauan Riau":[["21.01","Kabupaten Bintan"],["21.02","Kabupaten Karimun"],["21.03","Kabupaten Natuna"],["21.04","Kabupaten Lingga"],["21.05","Kabupaten Kepulauan Anambas"],["21.71","Kota Batam"],["21.72","Kota Tanjung Pinang"]],"DKI Jakarta":[["31.01","Kabupaten Administrasi Kepulauan Seribu"],["31.71","Kota Administrasi Jakarta Pusat"],["31.72","Kota Administrasi Jakarta Utara"],["31.73","Kota Administrasi Jakarta Barat"],["31.74","Kota Administrasi Jakarta Selatan"],["31.75","Kota Administrasi Jakarta Timur"]],"Jawa Barat":[["32.01","Kabupaten Bogor"],["32.02","Kabupaten Sukabumi"],["32.03","Kabupaten Cianjur"],["32.04","Kabupaten Bandung"],["32.05","Kabupaten Garut"],["32.06","Kabupaten Tasikmalaya"],["32.07","Kabupaten Ciamis"],["32.08","Kabupaten Kuningan"],["32.09","Kabupaten Cirebon"],["32.10","Kabupaten Majalengka"],["32.11","Kabupaten Sumedang"],["32.12","Kabupaten Indramayu"],["32.13","Kabupaten Subang"],["32.14","Kabupaten Purwakarta"],["32.15","Kabupaten Karawang"],["32.16","Kabupaten Bekasi"],["32.17","Kabupaten Bandung Barat"],["32.18","Kabupaten Pangandaran"],["32.71","Kota Bogor"],["32.72","Kota Sukabumi"],["32.73","Kota Bandung"],["32.74","Kota Cirebon"],["32.75","Kota Bekasi"],["32.76","Kota Depok"],["32.77","Kota Cimahi"],["32.78","Kota Tasikmalaya"],["32.79","Kota Banjar"]],"Jawa Tengah":[["33.01","Kabupaten Cilacap"],["33.02","Kabupaten Banyumas"],["33.03","Kabupaten Purbalingga"],["33.04","Kabupaten Banjarnegara"],["33.05","Kabupaten Kebumen"],["33.06","Kabupaten Purworejo"],["33.07","Kabupaten Wonosobo"],["33.08","Kabupaten Magelang"],["33.09","Kabupaten Boyolali"],["33.10","Kabupaten Klaten"],["33.11","Kabupaten Sukoharjo"],["33.12","Kabupaten Wonogiri"],["33.13","Kabupaten Karanganyar"],["33.14","Kabupaten Sragen"],["33.15","Kabupaten Grobogan"],["33.16","Kabupaten Blora"],["33.17","Kabupaten Rembang"],["33.18","Kabupaten Pati"],["33.19","Kabupaten Kudus"],["33.20","Kabupaten Jepara"],["33.21","Kabupaten Demak"],["33.22","Kabupaten Semarang"],["33.23","Kabupaten Temanggung"],["33.24","Kabupaten Kendal"],["33.25","Kabupaten Batang"],["33.26","Kabupaten Pekalongan"],["33.27","Kabupaten Pemalang"],["33.28","Kabupaten Tegal"],["33.29","Kabupaten Brebes"],["33.71","Kota Magelang"],["33.72","Kota Surakarta"],["33.73","Kota Salatiga"],["33.74","Kota Semarang"],["33.75","Kota Pekalongan"],["33.76","Kota Tegal"]],"DI Yogyakarta":[["34.01","Kabupaten Kulon Progo"],["34.02","Kabupaten Bantul"],["34.03","Kabupaten Gunungkidul"],["34.04","Kabupaten Sleman"],["34.71","Kota Yogyakarta"]],"Jawa Timur":[["35.01","Kabupaten Pacitan"],["35.02","Kabupaten Ponorogo"],["35.03","Kabupaten Trenggalek"],["35.04","Kabupaten Tulungagung"],["35.05","Kabupaten Blitar"],["35.06","Kabupaten Kediri"],["35.07","Kabupaten Malang"],["35.08","Kabupaten Lumajang"],["35.09","Kabupaten Jember"],["35.10","Kabupaten Banyuwangi"],["35.11","Kabupaten Bondowoso"],["35.12","Kabupaten Situbondo"],["35.13","Kabupaten Probolinggo"],["35.14","Kabupaten Pasuruan"],["35.15","Kabupaten Sidoarjo"],["35.16","Kabupaten Mojokerto"],["35.17","Kabupaten Jombang"],["35.18","Kabupaten Nganjuk"],["35.19","Kabupaten Madiun"],["35.20","Kabupaten Magetan"],["35.21","Kabupaten Ngawi"],["35.22","Kabupaten Bojonegoro"],["35.23","Kabupaten Tuban"],["35.24","Kabupaten Lamongan"],["35.25","Kabupaten Gresik"],["35.26","Kabupaten Bangkalan"],["35.27","Kabupaten Sampang"],["35.28","Kabupaten Pamekasan"],["35.29","Kabupaten Sumenep"],["35.71","Kota Kediri"],["35.72","Kota Blitar"],["35.73","Kota Malang"],["35.74","Kota Probolinggo"],["35.75","Kota Pasuruan"],["35.76","Kota Mojokerto"],["35.77","Kota Madiun"],["35.78","Kota Surabaya"],["35.79","Kota Batu"]],"Banten":[["36.01","Kabupaten Pandeglang"],["36.02","Kabupaten Lebak"],["36.03","Kabupaten Tangerang"],["36.04","Kabupaten Serang"],["36.71","Kota Tangerang"],["36.72","Kota Cilegon"],["36.73","Kota Serang"],["36.74","Kota Tangerang Selatan"]],"Bali":[["51.01","Kabupaten Jembrana"],["51.02","Kabupaten Tabanan"],["51.03","Kabupaten Badung"],["51.04","Kabupaten Gianyar"],["51.05","Kabupaten Klungkung"],["51.06","Kabupaten Bangli"],["51.07","Kabupaten Karangasem"],["51.08","Kabupaten Buleleng"],["51.71","Kota Denpasar"]],"Nusa Tenggara Barat":[["52.01","Kabupaten Lombok Barat"],["52.02","Kabupaten Lombok Tengah"],["52.03","Kabupaten Lombok Timur"],["52.04","Kabupaten Sumbawa"],["52.05","Kabupaten Dompu"],["52.06","Kabupaten Bima"],["52.07","Kabupaten Sumbawa Barat"],["52.08","Kabupaten Lombok Utara"],["52.71","Kota Mataram"],["52.72","Kota Bima"]],"Nusa Tenggara Timur":[["53.01","Kabupaten Kupang"],["53.02","Kabupaten Timor Tengah Selatan"],["53.03","Kabupaten Timor Tengah Utara"],["53.04","Kabupaten Belu"],["53.05","Kabupaten Alor"],["53.06","Kabupaten Flores Timur"],["53.07","Kabupaten Sikka"],["53.08","Kabupaten Ende"],["53.09","Kabupaten Ngada"],["53.10","Kabupaten Manggarai"],["53.11","Kabupaten Sumba Timur"],["53.12","Kabupaten Sumba Barat"],["53.13","Kabupaten Lembata"],["53.14","Kabupaten Rote Ndao"],["53.15","Kabupaten Manggarai Barat"],["53.16","Kabupaten Nagekeo"],["53.17","Kabupaten Sumba Tengah"],["53.18","Kabupaten Sumba Barat Daya"],["53.19","Kabupaten Manggarai Timur"],["53.20","Kabupaten Sabu Raijua"],["53.21","Kabupaten Malaka"],["53.71","Kota Kupang"]],"Kalimantan Barat":[["61.01","Kabupaten Sambas"],["61.02","Kabupaten Mempawah"],["61.03","Kabupaten Sanggau"],["61.04","Kabupaten Ketapang"],["61.05","Kabupaten Sintang"],["61.06","Kabupaten Kapuas Hulu"],["61.07","Kabupaten Bengkayang"],["61.08","Kabupaten Landak"],["61.09","Kabupaten Sekadau"],["61.10","Kabupaten Melawi"],["61.11","Kabupaten Kayong Utara"],["61.12","Kabupaten Kubu Raya"],["61.71","Kota Pontianak"],["61.72","Kota Singkawang"]],"Kalimantan Tengah":[["62.01","Kabupaten Kotawaringin Barat"],["62.02","Kabupaten Kotawaringin Timur"],["62.03","Kabupaten Kapuas"],["62.04","Kabupaten Barito Selatan"],["62.05","Kabupaten Barito Utara"],["62.06","Kabupaten Katingan"],["62.07","Kabupaten Seruyan"],["62.08","Kabupaten Sukamara"],["62.09","Kabupaten Lamandau"],["62.10","Kabupaten Gunung Mas"],["62.11","Kabupaten Pulang Pisau"],["62.12","Kabupaten Murung Raya"],["62.13","Kabupaten Barito Timur"],["62.71","Kota Palangkaraya"]],"Kalimantan Selatan":[["63.01","Kabupaten Tanah Laut"],["63.02","Kabupaten Kotabaru"],["63.03","Kabupaten Banjar"],["63.04","Kabupaten Barito Kuala"],["63.05","Kabupaten Tapin"],["63.06","Kabupaten Hulu Sungai Selatan"],["63.07","Kabupaten Hulu Sungai Tengah"],["63.08","Kabupaten Hulu Sungai Utara"],["63.09","Kabupaten Tabalong"],["63.10","Kabupaten Tanah Bumbu"],["63.11","Kabupaten Balangan"],["63.71","Kota Banjarmasin"],["63.72","Kota Banjarbaru"]],"Kalimantan Timur":[["64.01","Kabupaten Paser"],["64.02","Kabupaten Kutai Kartanegara"],["64.03","Kabupaten Berau"],["64.07","Kabupaten Kutai Barat"],["64.08","Kabupaten Kutai Timur"],["64.09","Kabupaten Penajam Paser Utara"],["64.11","Kabupaten Mahakam Ulu"],["64.71","Kota Balikpapan"],["64.72","Kota Samarinda"],["64.74","Kota Bontang"]],"Kalimantan Utara":[["65.01","Kabupaten Bulungan"],["65.02","Kabupaten Malinau"],["65.03","Kabupaten Nunukan"],["65.04","Kabupaten Tana Tidung"],["65.71","Kota Tarakan"]],"Sulawesi Utara":[["71.01","Kabupaten Bolaang Mongondow"],["71.02","Kabupaten Minahasa"],["71.03","Kabupaten Kepulauan Sangihe"],["71.04","Kabupaten Kepulauan Talaud"],["71.05","Kabupaten Minahasa Selatan"],["71.06","Kabupaten Minahasa Utara"],["71.07","Kabupaten Minahasa Tenggara"],["71.08","Kabupaten Bolaang Mongondow Utara"],["71.09","Kabupaten Kep. Siau Tagulandang Biaro"],["71.10","Kabupaten Bolaang Mongondow Timur"],["71.11","Kabupaten Bolaang Mongondow Selatan"],["71.71","Kota Manado"],["71.72","Kota Bitung"],["71.73","Kota Tomohon"],["71.74","Kota Kotamobagu"]],"Sulawesi Tengah":[["72.01","Kabupaten Banggai"],["72.02","Kabupaten Poso"],["72.03","Kabupaten Donggala"],["72.04","Kabupaten Toli-Toli"],["72.05","Kabupaten Buol"],["72.06","Kabupaten Morowali"],["72.07","Kabupaten Banggai Kepulauan"],["72.08","Kabupaten Parigi Moutong"],["72.09","Kabupaten Tojo Una Una"],["72.10","Kabupaten Sigi"],["72.11","Kabupaten Banggai Laut"],["72.12","Kabupaten Morowali Utara"],["72.71","Kota Palu"]],"Sulawesi Selatan":[["73.01","Kabupaten Kepulauan Selayar"],["73.02","Kabupaten Bulukumba"],["73.03","Kabupaten Bantaeng"],["73.04","Kabupaten Jeneponto"],["73.05","Kabupaten Takalar"],["73.06","Kabupaten Gowa"],["73.07","Kabupaten Sinjai"],["73.08","Kabupaten Bone"],["73.09","Kabupaten Maros"],["73.10","Kabupaten Pangkajene dan Kepulauan"],["73.11","Kabupaten Barru"],["73.12","Kabupaten Soppeng"],["73.13","Kabupaten Wajo"],["73.14","Kabupaten Sidenreng Rappang"],["73.15","Kabupaten Pinrang"],["73.16","Kabupaten Enrekang"],["73.17","Kabupaten Luwu"],["73.18","Kabupaten Tana Toraja"],["73.22","Kabupaten Luwu Utara"],["73.24","Kabupaten Luwu Timur"],["73.26","Kabupaten Toraja Utara"],["73.71","Kota Makassar"],["73.72","Kota Parepare"],["73.73","Kota Palopo"]],"Sulawesi Tenggara":[["74.01","Kabupaten Kolaka"],["74.02","Kabupaten Konawe"],["74.03","Kabupaten Muna"],["74.04","Kabupaten Buton"],["74.05","Kabupaten Konawe Selatan"],["74.06","Kabupaten Bombana"],["74.07","Kabupaten Wakatobi"],["74.08","Kabupaten Kolaka Utara"],["74.09","Kabupaten Konawe Utara"],["74.10","Kabupaten Buton Utara"],["74.11","Kabupaten Kolaka Timur"],["74.12","Kabupaten Konawe Kepulauan"],["74.13","Kabupaten Muna Barat"],["74.14","Kabupaten Buton Tengah"],["74.15","Kabupaten Buton Selatan"],["74.71","Kota Kendari"],["74.72","Kota Bau Bau"]],"Gorontalo":[["75.01","Kabupaten Gorontalo"],["75.02","Kabupaten Boalemo"],["75.03","Kabupaten Bone Bolango"],["75.04","Kabupaten Pohuwato"],["75.05","Kabupaten Gorontalo Utara"],["75.71","Kota Gorontalo"]],"Sulawesi Barat":[["76.01","Kabupaten Pasangkayu"],["76.02","Kabupaten Mamuju"],["76.03","Kabupaten Mamasa"],["76.04","Kabupaten Polewali Mandar"],["76.05","Kabupaten Majene"],["76.06","Kabupaten Mamuju Tengah"]],"Maluku":[["81.01","Kabupaten Maluku Tengah"],["81.02","Kabupaten Maluku Tenggara"],["81.03","Kabupaten Kepulauan Tanimbar"],["81.04","Kabupaten Buru"],["81.05","Kabupaten Seram Bagian Timur"],["81.06","Kabupaten Seram Bagian Barat"],["81.07","Kabupaten Kepulauan Aru"],["81.08","Kabupaten Maluku Barat Daya"],["81.09","Kabupaten Buru Selatan"],["81.71","Kota Ambon"],["81.72","Kota Tual"]],"Maluku Utara":[["82.01","Kabupaten Halmahera Barat"],["82.02","Kabupaten Halmahera Tengah"],["82.03","Kabupaten Halmahera Utara"],["82.04","Kabupaten Halmahera Selatan"],["82.05","Kabupaten Kepulauan Sula"],["82.06","Kabupaten Halmahera Timur"],["82.07","Kabupaten Pulau Morotai"],["82.08","Kabupaten Pulau Taliabu"],["82.71","Kota Ternate"],["82.72","Kota Tidore Kepulauan"]],"Papua":[["91.03","Kabupaten Jayapura"],["91.05","Kabupaten Kepulauan Yapen"],["91.06","Kabupaten Biak Numfor"],["91.10","Kabupaten Sarmi"],["91.11","Kabupaten Keerom"],["91.15","Kabupaten Waropen"],["91.19","Kabupaten Supiori"],["91.20","Kabupaten Mamberamo Raya"],["91.71","Kota Jayapura"]],"Papua Barat":[["92.02","Kabupaten Manokwari"],["92.03","Kabupaten Fak Fak"],["92.06","Kabupaten Teluk Bintuni"],["92.07","Kabupaten Teluk Wondama"],["92.08","Kabupaten Kaimana"],["92.11","Kabupaten Manokwari Selatan"],["92.12","Kabupaten Pegunungan Arfak"]],"Papua Selatan":[["93.01","Kabupaten Merauke"],["93.02","Kabupaten Boven Digoel"],["93.03","Kabupaten Mappi"],["93.04","Kabupaten Asmat"]],"Papua Tengah":[["94.01","Kabupaten Nabire"],["94.02","Kabupaten Puncak Jaya"],["94.03","Kabupaten Paniai"],["94.04","Kabupaten Mimika"],["94.05","Kabupaten Puncak"],["94.06","Kabupaten Dogiyai"],["94.07","Kabupaten Intan Jaya"],["94.08","Kabupaten Deiyai"]],"Papua Pegunungan":[["95.01","Kabupaten Jayawijaya"],["95.02","Kabupaten Pegunungan Bintang"],["95.03","Kabupaten Yahukimo"],["95.04","Kabupaten Tolikara"],["95.05","Kabupaten Mamberamo Tengah"],["95.06","Kabupaten Yalimo"],["95.07","Kabupaten Lanny Jaya"],["95.08","Kabupaten Nduga"]],"Papua Barat Daya":[["96.01","Kabupaten Sorong"],["96.02","Kabupaten Sorong Selatan"],["96.03","Kabupaten Raja Ampat"],["96.04","Kabupaten Tambrauw"],["96.05","Kabupaten Maybrat"],["96.71","Kota Sorong"]]};
+function shortCity(name){return name.replace(/^(Kabupaten|Kota)( Administrasi)? /,'')}
+function cityName(province,value){
+  const list=Object.hasOwn(REGION_CITIES,province)?REGION_CITIES[province]:[];
+  const text=String(value||'').trim();
+  if(list.some(([,name])=>name===text))return text;
+  const matches=list.filter(([,name])=>shortCity(name).toLowerCase()===text.toLowerCase());
+  return matches.length===1?matches[0][1]:'';
+}
+function cityOptions(province,current){
+  const list=Object.hasOwn(REGION_CITIES,province)?REGION_CITIES[province]:[];
+  const items=[...list].sort((a,b)=>shortCity(a[1]).localeCompare(shortCity(b[1]),'id')||a[1].localeCompare(b[1],'id'));
+  return `<option value="">${items.length?'Pilih kabupaten / kota':'Pilih provinsi dahulu'}</option>`+items.map(([,name])=>{
+    const label=shortCity(name)+' ('+(name.startsWith('Kota ')?'Kota':'Kabupaten')+')';
+    return `<option value="${esc(name)}"${name===current?' selected':''}>${esc(label)}</option>`;
+  }).join('');
+}
+const localityCache=new Map();
+function cityCode(province,city){return Object.hasOwn(REGION_CITIES,province)?(REGION_CITIES[province].find(([,name])=>name===city)?.[0]||''):''}
+const subregionCode=/^\d{2}\.\d{2}$/;
+function lowerRegionState(province,city,dCode,vCode,previous={}){
+  const code=cityCode(province,city), data=localityCache.get(code)?.data;
+  const district=data?.find(x=>x[0]===dCode), village=district?.[2].find(x=>x[0]===vCode);
+  if(!data&&code&&previous.prov===province&&previous.city===city&&previous.districtCode===dCode&&previous.villageCode===vCode&&(!dCode||String(dCode).startsWith(code+'.'))&&(!vCode||(dCode&&String(vCode).startsWith(dCode+'.')))){
+    return {districtCode:dCode||'',district:previous.district||'',villageCode:vCode||'',village:previous.village||''};
+  }
+  return {districtCode:district?.[0]||'',district:district?.[1]||'',villageCode:village?.[0]||'',village:village?.[1]||''};
+}
+function localityOptions(rows,value,placeholder){
+  const counts=new Map();
+  rows.forEach(([,name])=>{const k=name.toLowerCase();counts.set(k,(counts.get(k)||0)+1)});
+  return `<option value="">${esc(placeholder)}</option>`+[...rows].sort((a,b)=>a[1].localeCompare(b[1],'id')||a[0].localeCompare(b[0])).map(([code,name])=>{
+    const label=counts.get(name.toLowerCase())>1?name+' ('+code+')':name;
+    return `<option value="${esc(code)}"${code===value?' selected':''}>${esc(label)}</option>`;
+  }).join('');
+}
+function getLocalities(code){
+  if(!subregionCode.test(code)||typeof fetch!=='function')return Promise.reject(new Error('Daftar wilayah tidak tersedia'));
+  const cached=localityCache.get(code);if(cached)return cached.promise;
+  const entry={}, path='/wilayah/'+encodeURIComponent(code)+'.json';
+  entry.promise=fetch(path,{credentials:'same-origin'}).then(res=>{if(!res.ok)throw Error('Daftar wilayah tidak tersedia');return res.json()}).then(rows=>{
+    if(!Array.isArray(rows)||!rows.every(x=>Array.isArray(x)&&String(x[0]).startsWith(code+'.')&&typeof x[1]==='string'&&Array.isArray(x[2])&&x[2].every(v=>Array.isArray(v)&&String(v[0]).startsWith(x[0]+'.')&&typeof v[1]==='string')))throw Error('Daftar wilayah tidak valid');
+    entry.data=rows;return rows;
+  }).catch(error=>{localityCache.delete(code);throw error});
+  localityCache.set(code,entry);return entry.promise;
+}
+function showLocalities(form,reload=true){
+  if(!form||step!==1)return;
+  const district=form.querySelector('[name="districtCode"]'),village=form.querySelector('[name="villageCode"]'),message=form.querySelector('[data-locality-note]');
+  if(!district||!village)return;
+  const code=cityCode(info.prov,info.city);
+  const render=rows=>{
+    if($('#f1')!==form||cityCode(info.prov,info.city)!==code)return;
+    if(rows.length)Object.assign(info,lowerRegionState(info.prov,info.city,info.districtCode,info.villageCode));
+    district.innerHTML=localityOptions(rows,info.districtCode,'Pilih kecamatan (opsional)');
+    district.disabled=!rows.length;
+    const villages=rows.find(x=>x[0]===info.districtCode)?.[2]||[];
+    village.innerHTML=localityOptions(villages,info.villageCode,villages.length?'Pilih desa / kelurahan (opsional)':'Pilih kecamatan dahulu');
+    village.disabled=!villages.length;
+    if(message)message.textContent='';
+  };
+  if(!code){render([]);return}
+  const data=localityCache.get(code)?.data;
+  if(data){render(data);return}
+  if(!reload)return;
+  render([]);
+  if(message)message.textContent='Memuat pilihan kecamatan dan desa…';
+  getLocalities(code).then(render,()=>{
+    if($('#f1')===form&&cityCode(info.prov,info.city)===code&&message)message.textContent='Daftar wilayah lanjutan belum tersedia. Anda tetap bisa melanjutkan tanpa memilih kecamatan dan desa.';
+  });
+}
+const isDomestic=(country)=>!country||country==='Indonesia';
+function normalizeLocality(record){
+  if(!isDomestic(record.country))return {...record,...lowerRegionState('','','','')};
+  const city=cityName(record.prov,record.city);
+  return {...record,city,...lowerRegionState(record.prov,city,record.districtCode,record.villageCode,{...record,city})};
+}
+function locationText(record){return [record.village,record.district,record.city,record.prov,record.zip].filter(Boolean).join(', ')}
+function regionFields(record){
+  if(!isDomestic(record.country))return `<div class="row"><input name="city" aria-label="Kota" placeholder="Kota" required value="${esc(record.city||'')}"><input name="prov" aria-label="Wilayah atau negeri" placeholder="Wilayah / Negeri" required value="${esc(record.prov||'')}"></div>`;
+  return `<div class="row"><select name="prov" aria-label="Provinsi" required><option value="">Pilih provinsi</option>${PROV.map(p=>`<option value="${esc(p)}"${p===record.prov?' selected':''}>${esc(p)}</option>`).join('')}</select>
+  <select name="city" aria-label="Kabupaten atau kota" required${Object.hasOwn(REGION_CITIES,record.prov)?'':' disabled'}>${cityOptions(record.prov,record.city)}</select></div>
+  <div class="row"><select name="districtCode" aria-label="Kecamatan (opsional)" disabled><option value="">Pilih kecamatan (opsional)</option></select><select name="villageCode" aria-label="Desa atau kelurahan (opsional)" disabled><option value="">Pilih kecamatan dahulu</option></select></div>
+  <p role="status" data-locality-note></p>`;
+}
+const PROV=Object.keys(REGION_CITIES).sort((a,b)=>a.localeCompare(b,'id'));
 function sumHTML(){
   if(step===4)return '';
   if(pendingOrder){const o=pendingOrder.order;return `${o.items.map(i=>`<div class="sl"><div></div><div>${esc(i.n)}<small>${esc(i.z)} × ${esc(i.q)}</small></div><span>${R(i.p*i.q)}</span></div>`).join('')}<div class="tr"><span>Pengiriman</span><span>${R(o.ship)}</span></div><div class="tr t"><span>Total</span><span>${R(o.total)}</span></div>`}
   const sub=subtotal(),sc=step>=2?ship:null,tot=sub+(sc||0)-(step>=2?info.discount||0:0);
+  const estimate=step===1&&!(gateway?.courier&&(info.country||'Indonesia')==='Indonesia')?Math.min(...shippingOptions().map(([,price])=>price)):Infinity;
   return `${cart.map(c=>{const i=PM(c.id);if(!i)return'';return `<div class="sl"><div class="th">${pic(i)}<i>${c.q}</i></div><div>${esc(i.n)}<small>${esc(c.z)}</small></div><span>${R(i.p*c.q)}</span></div>`}).join('')}
   ${step>=2&&info.discount?`<div class="tr"><span>Voucher</span><span>−${R(info.discount)}</span></div>`:''}
   <div class="tr"><span>Subtotal</span><span>${R(sub)}</span></div>
-  <div class="tr"><span>Pengiriman</span><span>${sc===null?'Dihitung di langkah berikutnya':R(sc)}</span></div>
-  <div class="tr t"><span>Total</span><span>${R(tot)}</span></div>`;
+  <div class="tr"><span>${step===1?'Estimasi ongkir':'Pengiriman'}</span><span>${sc===null?(Number.isFinite(estimate)?'Mulai '+R(estimate):'Dihitung setelah alamat diisi'):R(sc)}</span></div>
+  <div class="tr t"><span>${step===1?'Total sementara':'Total'}</span><span>${R(tot)}</span></div>`;
 }
 function leftHTML(){
   const bc=['Informasi','Pengiriman','Pembayaran'].map((l,k)=>step>k+1&&step<4?`<button data-s="${k+1}"${placingOrder||pendingOrder?' disabled':''}>${l}</button>`:`<span class="${step===k+1?'cu':''}">${l}</span>`).join('<span>›</span>');
@@ -1837,15 +1945,15 @@ function leftHTML(){
   if(step===4&&onlineReceipt)return `<div class="ok"><h2>Pesanan diterima</h2>${paymentActions(orderNo)}<p><a href="#/">Kembali ke toko</a></p></div>`;
   if(step===4)return `${head}<div class="ok"><h2>Pesanan diterima</h2><p style="overflow-wrap:anywhere">Nomor pesanan ${esc(orderNo)}.</p><a href="#/akun">Lacak pesanan</a><p style="margin-top:12px">Belum ada pembayaran yang diproses. Simpan nomor pesanan dan tunggu instruksi pembayaran dari toko. Cocokkan nomor dan total sebelum membayar. Untuk mengunggah bukti atau membatalkan pesanan, masuk melalui Akun dengan email terverifikasi yang sama.</p><p>Stok ditahan 12 jam sejak pesanan dibuat.${ticking(holdDeadline)}${holdDeadline?' Batas reservasi '+new Date(holdDeadline).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'})+' WIB.':''} Periksa status sebelum transfer. Jika reservasi berakhir, hubungi toko terlebih dahulu.</p><p style="margin-top:24px"><a class="btn-d" href="#/">Kembali ke toko</a></p></div>`;
   if(!cart.length&&!pendingOrder)return `${head}${resumePayment()}${payErr?`<p class="flash" role="alert">${esc(payErr)}</p>`:''}<p>Keranjang Anda kosong.</p><p style="margin-top:20px"><a class="btn-d" href="#/pria">Lanjut belanja</a></p>`;
-  const adr=`${esc(info.address||'')}, ${esc(info.city||'')} ${esc(info.zip||'')}`;
+  const adr=esc([info.address,info.apt,locationText(info)].filter(Boolean).join(', '));
   const zipDigits=info.country==='Singapura'?6:5;
   const top=`${head}<nav class="bc">${bc}</nav>`;
   if(step===1)return `${top}${resumePayment()}<p class="ex">${gateway?.enabled?'Pembayaran melalui Midtrans atau konfirmasi manual.':'Pesanan dicatat dulu — pembayaran dikonfirmasi manual. Stok ditahan 12 jam setelah pesanan dibuat. Belum ada pembayaran online.'}</p>
-  <form id="f1" method="post"><h3>Kontak</h3><input type="email" name="email" placeholder="Surel" required value="${esc(info.email||'')}"><label class="chk"><input type="checkbox" name="news"${info.news?' checked':''}> Kirimi saya berita dan penawaran</label>
+  <form id="f1" method="post"><h3>Kontak</h3><p class="note">Draf checkout tersimpan di browser ini hingga 24 jam sejak perubahan terakhir. <button type="button" class="btn-l" id="clearCheckoutDraft">Hapus draf</button></p><input type="email" name="email" placeholder="Surel" required value="${esc(info.email||'')}"><label class="chk"><input type="checkbox" name="news"${info.news?' checked':''}> Kirimi saya berita dan penawaran</label>
   <h3>Alamat pengiriman</h3>${savedList('hdv_address').length?'<button type="button" id="addressUse">Gunakan alamat tersimpan</button> · <button type="button" id="addressDelete">Hapus alamat</button>':''}<select name="country" aria-label="Negara"><option${!info.country||info.country==='Indonesia'?' selected':''}>Indonesia</option><option${info.country==='Singapura'?' selected':''}>Singapura</option><option${info.country==='Malaysia'?' selected':''}>Malaysia</option></select>
-  <div class="row"><input name="fn" placeholder="Nama depan (opsional)" value="${esc(info.fn||'')}"><input name="ln" placeholder="Nama belakang" required value="${esc(info.ln||'')}"></div>
+  <input name="fullName" placeholder="Nama lengkap" aria-label="Nama lengkap" autocomplete="name" required maxlength="120" pattern=".*\\S.*" value="${esc([info.fn,info.ln].filter(Boolean).join(' '))}">
   <input name="address" placeholder="Alamat" required value="${esc(info.address||'')}"><input name="apt" placeholder="Apartemen, unit, dll. (opsional)" value="${esc(info.apt||'')}">
-  <div class="row"><input name="city" placeholder="Kota" required value="${esc(info.city||'')}">${info.country&&info.country!=='Indonesia'?`<input name="prov" placeholder="Wilayah / Negeri" required value="${esc(info.prov||'')}">`:`<select name="prov" aria-label="Provinsi" required><option value=""${!info.prov?' selected':''}>Pilih provinsi</option>${PROV.map(p=>`<option${p===info.prov?' selected':''}>${p}</option>`).join('')}</select>`}<input name="zip" placeholder="Kode pos" required pattern="[0-9]{${zipDigits}}" inputmode="numeric" title="Kode pos ${zipDigits} digit angka" value="${esc(info.zip||'')}"></div>
+  ${regionFields(info)}<input name="zip" placeholder="Kode pos" required pattern="[0-9]{${zipDigits}}" inputmode="numeric" title="Kode pos ${zipDigits} digit angka" value="${esc(info.zip||'')}">
   <label class="chk"><input type="checkbox" name="alerts"${info.alerts?' checked':''}> Saya bersedia menerima pembaruan pesanan melalui WhatsApp dan email.</label>
   <input name="voucher"  placeholder="Kode voucher (opsional)" value="${esc(info.voucher||'')}">
   ${payErr?`<p role="alert">${esc(payErr)}</p>`:''}<input name="phone" type="tel"  placeholder="Telepon" required value="${esc(info.phone||'')}"><button type="button" id="addressSave">Simpan alamat di perangkat ini</button><div class="cfoot"><button class="cbtn">Lanjut ke pengiriman</button></div></form>`;
@@ -1854,16 +1962,18 @@ function leftHTML(){
   if(step===2)return `${top}${rows}<form method="post" id="f2"><h3>Metode pengiriman</h3>${eta()}${SH.map(([l,c])=>`<label class="opt"><input type="radio" name="ship" value="${c}" ${c===ship?'checked':''}><span>${l}</span><span>${R(c)}</span></label>`).join('')}<div class="cfoot"><button class="cbtn">Lanjut ke pembayaran</button></div></form>`;
   return `${top}${rows}${payErr?`<p class="flash" role="alert">${esc(payErr)}</p>`:''}${pendingOrder?'<p class="note">Konfirmasi ulang untuk memeriksa pesanan yang sama. Rincian pesanan dipertahankan sampai hasilnya diketahui.</p>':''}<form method="post" id="f3"><h3>Pembayaran</h3><p>Reservasi stok berlaku 12 jam.${gateway?.enabled?' Setelah tautan Midtrans dibuat, ikuti batas waktu Midtrans.':''}</p><p class="note" style="margin:0 0 14px">Pilihan manual hanya permintaan metode pembayaran. Toko akan mengonfirmasi ketersediaan dan instruksinya. ${gateway?.enabled?'Midtrans: lanjutkan pembayaran setelah pesanan dibuat.'+(gateway.sandbox?' MODE UJI — jangan gunakan uang sungguhan.':''):''}</p>${(gateway?.enabled||info.pay==='Midtrans'&&pendingOrder?['Midtrans',...PAY]:PAY).map((l,k)=>`<label class="opt"><input type="radio" name="pay" value="${esc(l)}"${placingOrder||pendingOrder?' disabled':''} ${info.pay===l||(!info.pay&&k===0)?'checked':''}><span>${l==='Midtrans'?'Midtrans · online':'Manual · '+l}</span></label>`).join('')}<div class="cfoot"><button class="cbtn"${placingOrder?' disabled':''}>${placingOrder?'Memproses…':pendingOrder?'Konfirmasi ulang pesanan':'Buat pesanan'}</button></div></form>`;
 }
-function renderCo(){
+function renderCo(skipFormRead=false){
   const ae=document.activeElement,aeInCo=ae&&$('#checkout').contains(ae),aeName=ae&&ae.name||'',aeS=ae&&typeof ae.selectionStart==='number'?ae.selectionStart:null,aeE=ae&&typeof ae.selectionEnd==='number'?ae.selectionEnd:null;
   const f1=document.querySelector('#f1');
-  if(f1&&step!==4){try{info=readCheckoutInfo(f1)}catch(e){}}
+  if(f1&&step!==4&&!skipFormRead){try{info=readCheckoutInfo(f1)}catch(e){}}
   if(!LOADED){$('#checkout').innerHTML='<div class="cl"><div class="ci">Memuat…</div></div>';return}
+  if(!pendingOrder&&lastStepRendered===null&&step>=2&&step<=3&&isDomestic(info.country)&&!cityCode(info.prov,info.city)&&lastDraftState)step=1;
   if(!pendingOrder&&step>=2&&step<=3){
     const options=shippingOptions();
     if(!options.some(([,cost])=>cost===ship)){step=2;ship=options[0]?.[1]??null}
     if(step===3&&info.pay==='Midtrans'&&!gateway?.enabled)delete info.pay;
   }
+  if(step===1)info=normalizeLocality(info);
   const stepChanged=lastStepRendered!==null&&lastStepRendered!==step;
   const dir=stepChanged?(step>lastStepRendered?'f':'b'):'';
   lastStepRendered=step;
@@ -1876,6 +1986,7 @@ function renderCo(){
     const elR=$('#cright');
     if(elR)elR.style.animation='fadeInR .3s ease both';
   }
+  if(step===1)showLocalities($('#f1'));
   if(step===4)clearCo();else saveCo();
   if(aeInCo&&aeName){const n=document.querySelector('#checkout [name="'+aeName+'"]');if(n){n.focus();try{if(aeS!==null)n.setSelectionRange(aeS,aeE)}catch(e){}}}
 }
@@ -1884,6 +1995,7 @@ $('#checkout').addEventListener('submit',async e=>{
   if(pendingOrder&&e.target.id!=='f3')return;
   if(e.target.id==='f1'){
     info=readCheckoutInfo(e.target);payErr='';
+    if(isDomestic(info.country)&&!cityCode(info.prov,info.city)){payErr='Pilih kabupaten atau kota yang sesuai dengan provinsi.';renderCo();return}
     delete info.quote;delete info.offers;delete info.validUntil;delete info.discount;
     placingOrder=true;e.target.querySelector('button')?.setAttribute('disabled','');
     try{
@@ -1987,7 +2099,8 @@ async function placeCheckoutOrder(){
 }
 $('#checkout').addEventListener('input',e=>{
   if(placingOrder||pendingOrder)return;
-  if(e.target.form&&e.target.form.id==='f1'){info=readCheckoutInfo(e.target.form);saveCo()}
+  if(e.target.form?.id==='f1'&&!['country','prov','city','districtCode','villageCode'].includes(e.target.name)){info=readCheckoutInfo(e.target.form);saveCo()}
+  else if(e.target.form?.id==='f1'&&e.target.tagName==='INPUT'){info=readCheckoutInfo(e.target.form);saveCo()}
 });
 $('#checkout').addEventListener('change',e=>{
   if(placingOrder||pendingOrder)return;
@@ -1996,14 +2109,36 @@ $('#checkout').addEventListener('change',e=>{
     const r=$('#cright');if(r)r.innerHTML=sumHTML();
   }
   else if(e.target.name==='country'&&e.target.form){
-    const region=e.target.form.querySelector('[name="prov"]');if(region)region.value='';
-    info=readCheckoutInfo(e.target.form);info.prov='';renderCo();
+    const form=e.target.form;
+    info={...readCheckoutInfo(form),prov:'',city:'',...lowerRegionState('','','','')};
+    renderCo(true);
+  }
+  else if(e.target.form?.id==='f1'&&isDomestic(info.country)&&['prov','city','districtCode','villageCode'].includes(e.target.name)){
+    const form=e.target.form,name=e.target.name,value=e.target.value;
+    if(name==='prov'){
+      info={...readCheckoutInfo(form),prov:value,city:'',...lowerRegionState('','','','')};
+      const city=form.elements.namedItem('city');city.innerHTML=cityOptions(value,'');city.disabled=!Object.hasOwn(REGION_CITIES,value);
+    }else if(name==='city'){
+      info={...readCheckoutInfo(form),city:cityName(info.prov,value),...lowerRegionState('','','','')};
+    }else if(name==='districtCode'){
+      info={...readCheckoutInfo(form),...lowerRegionState(info.prov,info.city,value,'')};
+    }else{
+      info={...readCheckoutInfo(form),...lowerRegionState(info.prov,info.city,info.districtCode,value)};
+    }
+    showLocalities(form);saveCo();
+    const summary=$('#cright');if(summary)summary.innerHTML=sumHTML();
   }
   else if(e.target.name==='pay'){info.pay=e.target.value;saveCo()}
 });
 $('#checkout').addEventListener('click',e=>{
   if(placingOrder||pendingOrder)return;
   const pay=e.target.closest('[data-payment]');if(pay){handlePayment(pay);return}
+  const clear=e.target.closest('#clearCheckoutDraft');
+  if(clear&&step===1){
+    info={};ship=25000;payErr='';
+    clearCo();renderCo(true);$('#f1')?.querySelector('[name="email"]')?.focus();
+    return;
+  }
   const s=e.target.closest('[data-s]');if(s){step=+s.dataset.s;payErr='';renderCo();scrollTo(0,0);return}
 });
 
@@ -2165,7 +2300,7 @@ async function profileLoad(){
 function printParcel(o){
  const d=o.info||{},s=shipments.find(x=>x.id===o.id);
  const el=modal(`<section id="invoiceRows" class="parcel"><strong>${esc(identity.name)}</strong><p>${esc(o.no)}</p><hr><small>PENERIMA</small><h2>${esc([d.fn,d.ln].filter(Boolean).join(' '))}</h2>
- <p>${esc(d.phone||'')}</p><p>${esc([d.address,d.city,d.prov,d.zip,d.country].filter(Boolean).join(', '))}</p>
+ <p>${esc(d.phone||'')}</p><p>${esc([d.address,d.apt,d.village,d.district,d.city,d.prov,d.zip,d.country].filter(Boolean).join(', '))}</p>
  <hr>${esc(s?[s.courier,s.tracking].join(' · '):d.service||'')}<p>${o.items.reduce((n,x)=>n+Number(x.q),0)} unit</p></section><button class="btn-d">Cetak label</button>`);
  el.querySelector('.btn-d').onclick=()=>window.print();
 }
@@ -2297,7 +2432,7 @@ function listO(){
   const transitions={baru:['lunas','diproses','dibatalkan','kedaluwarsa'],menunggu:['lunas','dibatalkan','kedaluwarsa'],lunas:['diproses','refund'],diproses:['dikirim','refund'],dikirim:['selesai','retur','refund'],selesai:['retur','refund'],retur:['refund']};
   const options=o=>[o.status,...(transitions[o.status]||[]).filter(s=>o.info?.pay!=='Midtrans'||(o.status==='menunggu'?!o.payment_url&&s!=='lunas':s!=='refund'))];
   const shown=ORDERS.slice(0,ORDERS_SHOWN);
-  return (ORDERS.length?`<div class="bar2">${daBtn('orders',ORDERS.length)}</div>${daWarn('orders',ORDERS.length)}`:'')+(ORDERS.length?shown.map(o=>{const n=o.info||{};return `<div class="ar2"><div></div><div style="min-width:0;overflow-wrap:anywhere">${esc(o.no)} · ${esc((n.fn||'')+' '+(n.ln||''))}<small>${new Date(o.ts).toLocaleString('id-ID')} · ${R(o.total||0)} · ${(o.items||[]).map(x=>esc(x.n)+' ('+esc(x.z)+') ×'+esc(x.q)+(x.preorder?' · PO '+esc(x.preorder):'')).join(', ')}<br>${esc(n.address||'')}, ${esc(n.city||'')}, ${esc(n.prov||'')} ${esc(n.zip||'')} · ${esc(n.country||'')}<br>${esc(n.service||'Ongkir')} ${R(o.ship||0)} · ${esc(n.pay||'')} · ${esc(n.email||'')} · ${esc(n.phone||'')}${fulfillment(o)}</small></div><select data-st="${o.id}"${statusUpdates.has(o.id)?' disabled':''}>${options(o).map(s=>`<option${s===(statusUpdates.get(o.id)?.value||o.status)?' selected':''}>${esc(s==='menunggu'?'Menunggu pembayaran':s)}</option>`).join('')}</select></div>`}).join('')+(ORDERS.length>ORDERS_SHOWN?`<p class="note">Menampilkan ${shown.length} dari ${ORDERS.length} pesanan. <button class="btn-l" data-a="moreO">Muat lagi</button></p>`:''):'<p class="note">Belum ada pesanan.</p>');
+  return (ORDERS.length?`<div class="bar2">${daBtn('orders',ORDERS.length)}</div>${daWarn('orders',ORDERS.length)}`:'')+(ORDERS.length?shown.map(o=>{const n=o.info||{};return `<div class="ar2"><div></div><div style="min-width:0;overflow-wrap:anywhere">${esc(o.no)} · ${esc((n.fn||'')+' '+(n.ln||''))}<small>${new Date(o.ts).toLocaleString('id-ID')} · ${R(o.total||0)} · ${(o.items||[]).map(x=>esc(x.n)+' ('+esc(x.z)+') ×'+esc(x.q)+(x.preorder?' · PO '+esc(x.preorder):'')).join(', ')}<br>${esc([n.address,n.apt,locationText(n),n.country].filter(Boolean).join(', '))}<br>${esc(n.service||'Ongkir')} ${R(o.ship||0)} · ${esc(n.pay||'')} · ${esc(n.email||'')} · ${esc(n.phone||'')}${fulfillment(o)}</small></div><select data-st="${o.id}"${statusUpdates.has(o.id)?' disabled':''}>${options(o).map(s=>`<option${s===(statusUpdates.get(o.id)?.value||o.status)?' selected':''}>${esc(s==='menunggu'?'Menunggu pembayaran':s)}</option>`).join('')}</select></div>`}).join('')+(ORDERS.length>ORDERS_SHOWN?`<p class="note">Menampilkan ${shown.length} dari ${ORDERS.length} pesanan. <button class="btn-l" data-a="moreO">Muat lagi</button></p>`:''):'<p class="note">Belum ada pesanan.</p>');
 }
 function renderAdmin(){
   const el=$('#admin'),head='<div class="title"><h1>Dashboard</h1><a class="btn-d" href="#/">Lihat toko</a></div>';
