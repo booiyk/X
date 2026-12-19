@@ -261,6 +261,28 @@ async function main(){
       await tab.evaluate("document.querySelector('#leaveAccount').previousElementSibling.click();document.querySelectorAll('dialog input').forEach(e=>e.value='fixture-change');document.querySelector('dialog form').requestSubmit()");
       await until(()=>tab.evaluate('window.changed'),'password changed');
     });
+    await scenario('shop story, FAQ, maintenance, sale and upcoming product',async contextId=>{
+      const tab=await page(contextId);
+      await tab.app("location.hash='#/faq';route(true)");
+      await until(()=>tab.evaluate("!!document.querySelector('.story details')"),'FAQ');
+      await tab.app("ITEMS[0].coming=true;location.hash='#/p/'+ITEMS[0].id;route(true)");
+      assert.equal(await tab.evaluate("document.querySelector('#add').disabled"),true);
+      assert.equal(await tab.evaluate("document.querySelector('#add').textContent"),'Segera hadir');
+      await tab.app("identity.maintenance=true;location.hash='#/pria';route(true)");
+      assert.equal(await tab.evaluate("document.querySelector('#shop').textContent.includes('Pemesanan baru dijeda')"),true);
+      await tab.app("identity.maintenance=false;location.hash='#/tentang';route(true)");
+      assert.equal(await tab.evaluate("document.querySelector('#shop h1').textContent"),'Héritiers du Vide');
+      assert.equal(await tab.app("countdown(new Date(Date.now()+119950).toISOString())"),'00:02:00');
+      await tab.app("sb.rpc=async()=>({data:[{code:'PROMO',amount:5000,ends:new Date(Date.now()+5000).toISOString()}]});deals()");
+      await until(()=>tab.evaluate("document.querySelector('#deals').textContent.includes('PROMO')"),'live voucher');
+    });
+    await scenario('proof dialog compresses image and calls member order service',async contextId=>{
+      const tab=await page(contextId);
+      await tab.app("customerClient={rpc:async(name,args)=>{window.lastProof=[name,args.p_action,args.p_image.startsWith('data:image/jpeg;base64,/9j/')];return {error:null}}};manualDialog('X-DEMO',false)");
+      await tab.evaluate(`new Promise(done=>{const c=document.createElement('canvas');c.toBlob(blob=>{const transfer=new DataTransfer();transfer.items.add(new File([blob],'proof.png',{type:'image/png'}));document.querySelector('dialog input').files=transfer.files;document.querySelector('dialog .btn-d').click();done(true)})})`);
+      await until(()=>tab.evaluate('!!window.lastProof'),'proof sent to fixture');
+      assert.deepEqual(await tab.evaluate('window.lastProof'),['manual_order','upload',true]);
+    });
     await scenario('mobile suggestions, complementary items and seven-day report',async contextId=>{
       const tab=await page(contextId);
       await tab.send('Emulation.setDeviceMetricsOverride',{width:360,height:800,deviceScaleFactor:2,mobile:true});

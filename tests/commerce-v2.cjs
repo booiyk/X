@@ -35,6 +35,7 @@ async function run(){
       ${sql('migrations/20261222_client_services.sql')}
       ${sql('migrations/20261223_members.sql')}
       ${sql('migrations/20261224_operations.sql')}
+      ${sql('migrations/20261225_checkout.sql')}
       update hdv_internal.snapshots set payload=jsonb_build_object('products',jsonb_build_array(100000));
     `);
     const item={id:'A',n:'Tee',p:100000,z:'M',q:1};
@@ -139,6 +140,39 @@ async function run(){
     assert.equal((await lookup(customerInfo.email)).status,'kedaluwarsa');
     assert.equal((await b.query('select * from refund_records')).rowCount,1);
     await assert.rejects(b.query("select note_refund($1,'TEST-123')",[oid]));
+    await a.query("update vouchers set quota=1,flash=true,starts=now()-interval '1 day',ends=now()+interval '1 day' where code='HEMAT';update products set stock='{\"M\":5}' where id='A'");
+    const special=()=>{const args=make([item],31000,{...customerInfo,voucher:'HEMAT'});args[1].total-=5000;return args};
+    const races=[special(),special()];
+    const applied=await Promise.allSettled([buy(a,races[0]),buy(b,races[1])]);
+    assert.equal(applied.filter(r=>r.status==='fulfilled').length,1);
+    const selected=races[applied.findIndex(r=>r.status==='fulfilled')][1];
+    await login(customer);
+    const action=(no,act,img=null)=>b.query('select manual_order($1,$2,$3)',[no,act,img]);
+    assert.equal(await stock(),4);
+    await action(selected.no,'cancel');assert.equal(await stock(),5);
+    await assert.rejects(action(selected.no,'cancel'));assert.equal(await stock(),5);
+    assert.equal((await b.query('select * from live_deals()')).rowCount,1);
+    const transfer=special();await buy(a,transfer);
+    const number=transfer[1].no;
+    await login(staff);await assert.rejects(action(number,'cancel'));
+    await login(customer);
+    const proof='data:image/jpeg;base64,/9j/AAAAAAAAAAA=';
+    await action(number,'upload',proof);
+    await assert.rejects(action(number,'cancel'));
+    await assert.rejects(set(transfer,'lunas'),/Tinjau/);
+    assert.equal((await b.query('select * from payment_proofs')).rowCount,0);
+    const review=approve=>b.query("select review_transfer(order_id,submitted,$1) from payment_proofs",[approve]);
+    await login(owner);await review(false);await login(customer);await action(number,'upload',proof);
+    await login(owner);await review(true);
+    assert.equal((await a.query('select status from orders where no=$1',[number])).rows[0].status,'lunas');
+    await assert.rejects(review(true));
+    await a.query("update shop_profile set maintenance=true");
+    await assert.rejects(buy(a,make([item],31000)),/dijeda/);
+    await a.query("update shop_profile set maintenance=false;update products set coming=true where id='A'");
+    await assert.rejects(buy(a,make([item],31000)),/diluncurkan/);
+    await b.query("select record_view($1,'A'),record_view($1,'A')",[customer]);
+    assert.equal((await b.query('select devices from view_counts()')).rows[0].devices,'1');
+    console.log('PASS transfer, cancellation, voucher concurrency, maintenance and analytics');
     await a.query('select hdv_internal.capture_store()');
     assert.equal((await a.query('select count(*) n from hdv_internal.snapshots')).rows[0].n,'1');
     for(const table of ['orders','products','refund_records','reward_claims','wish_items','store_cases','shop_events','shop_profile','customer_notes']){
