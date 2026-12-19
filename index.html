@@ -909,11 +909,64 @@ function report(){
   <h2>Stok menipis · ≤ 3</h2>${stock.map(x=>`<p>${esc(x.name)} · ${x.q}</p>`).join('')||'Semua ukuran di atas batas.'}
   <h2>Modal dan berat per unit</h2><div id="businessData">Memuat…</div></div>`;
 }
+async function shippingSettings(){
+  const box=$('#shippingSettings');if(!box)return;
+  const [rateResult,prefs,mode]=await Promise.all([
+    sb.from('shipping_rates').select('*'),sb.from('store_delivery_settings').select('*').eq('id',true).maybeSingle(),
+    fetch('/api/notify').then(r=>r.json()).catch(()=>({}))
+  ]);
+  if(rateResult.error||!prefs.data){box.textContent='Pengaturan belum tersedia. Muat ulang halaman.';return}
+  const list=rateResult.data;
+  const toggle=(key,label)=>`<label><input type="checkbox" style="display:inline;width:auto" name="${key}" ${prefs.data[key]?'checked':''} ${mode[key]||prefs.data[key]?'':'disabled'}> ${label} · ${mode[key]?'dapat diaktifkan':'konfigurasi penyedia belum lengkap'}</label><br>`;
+  box.innerHTML=`<h2>Tarif per wilayah</h2>
+  <p>Tarif provinsi menggantikan tarif negara. Kosongkan satu layanan untuk menonaktifkannya. Isi dengan rupiah bulat.</p>
+  <form id="rateEditor" method="post" class="ledger">
+  <label>Negara<select name="country"><option>Indonesia</option><option>Malaysia</option><option>Singapura</option></select></label>
+  <label>Wilayah<select name="province"><option value="*">Tarif umum negara</option>${PROV.map(p=>`<option>${esc(p)}</option>`).join('')}</select></label>
+  <label>Reguler<input type="number" min="1" max="100000000" name="regular"></label>
+  <label>Ekspres<input type="number" min="1" max="100000000" name="express"></label>
+  <button class="btn-d">Simpan tarif</button><button type="button" class="btn-l">Gunakan tarif negara</button><p role="status"></p></form>
+  <h2>Notifikasi status pesanan</h2><p>Hanya untuk pembeli yang mencentang persetujuan saat checkout.</p>
+  <form id="noticeEditor" class="ledger" method="post">${toggle('email_enabled','Email')}${toggle('whatsapp_enabled','WhatsApp')}<button class="btn-d">Simpan pilihan</button><p role="status"></p></form>`;
+  const form=box.querySelector('#rateEditor'),f=form.elements,reset=form.querySelector('[type=button]');
+  const refreshRate=()=>{
+    if(f.country.value!=='Indonesia')f.province.value='*';
+    f.province.disabled=f.country.value!=='Indonesia';
+    const row=list.find(r=>r.country===f.country.value&&r.province===f.province.value);
+    reset.hidden=!row||row.province==='*';
+    for(const k of ['regular','express'])f[k].value=row?.[k]??'';
+    form.querySelector('p').textContent=row?'Tarif tersimpan':f.province.value==='*'?'Belum tersedia':'Mengikuti tarif negara';
+  };
+  f.country.onchange=f.province.onchange=refreshRate;refreshRate();
+  async function saveRate(remove){
+    const country=f.country.value,province=f.province.value,regular=Number(f.regular.value)||null,express=Number(f.express.value)||null;
+    const note=form.querySelector('p');
+    if(!remove&&((regular===express&&regular)||(country==='Indonesia'&&province==='*'&&!regular&&!express))){
+      note.textContent='Isi tarif dasar Indonesia dan gunakan harga berbeda untuk masing-masing layanan.';return
+    }
+    if(!confirm('Terapkan perubahan tarif '+country+' · '+province+' untuk checkout baru?'))return;
+    const table=sb.from('shipping_rates');
+    const r=await (remove?table.delete().eq('country',country).eq('province',province):table.upsert({country,province,regular,express})).select('country');
+    if(r.error||!r.data?.length){note.textContent='Gagal menyimpan tarif.';return}
+    const i=list.findIndex(row=>row.country===country&&row.province===province);
+    if(i>=0)list.splice(i,1);
+    if(!remove)list.push({country,province,regular,express});
+    rates=list;refreshRate();
+  }
+  reset.onclick=()=>saveRate(true);
+  form.onsubmit=e=>{e.preventDefault();saveRate(false)};
+  box.querySelector('#noticeEditor').onsubmit=async e=>{
+    e.preventDefault();const el=e.target;
+    const r=await sb.from('store_delivery_settings').update({email_enabled:el.elements.email_enabled.checked,whatsapp_enabled:el.elements.whatsapp_enabled.checked}).eq('id',true).select('id');
+    el.querySelector('p').textContent=r.data?.length?'Pilihan disimpan.':'Gagal menyimpan pilihan.';
+  };
+}
+
 async function businessData(){
   const box=$('#businessData');if(!box)return;
   const [costs,promos]=await Promise.all(['store_costs','vouchers'].map(t=>sb.from(t).select('*')));
   if(costs.error||promos.error){box.textContent='Data usaha belum tersedia';return}
-  box.innerHTML=`<form method="post" id="unitData" class="ledger"><select name="id" aria-label="Produk">${ALL.map(i=>`<option value="${esc(i.id)}">${esc(i.n+' · '+i.g+' · '+R(i.p)+' · '+String(i.id).slice(-6))}</option>`).join('')}</select>
+  box.innerHTML=`<p>Belum diisi · modal ${ALL.filter(i=>!costs.data.some(c=>c.id===i.id&&c.cost!=null)).length} produk · berat ${ALL.filter(i=>!costs.data.some(c=>c.id===i.id&&c.grams>0)).length} produk</p><form method="post" id="unitData" class="ledger"><select name="id" aria-label="Produk">${ALL.map(i=>`<option value="${esc(i.id)}">${esc(i.n+' · '+i.g+' · '+R(i.p)+' · '+String(i.id).slice(-6))}</option>`).join('')}</select>
   <label>Modal (Rp)<input name="cost" type="number" min="0"></label><label>Berat paket (g)<input name="grams" type="number" min="1"></label><button class="btn-d">Simpan untuk transaksi berikutnya</button></form>
   <h2>Voucher potongan tetap</h2><p>Berlaku berulang kali sampai dinonaktifkan.</p>
   <form method="post" id="promoData" class="ledger"><input name="code" aria-label="Kode voucher" placeholder="Kode 3–24 karakter" required maxlength="24"><input name="amount" type="number" min="1" placeholder="Potongan Rp" required><button class="btn-d">Simpan dan aktifkan</button></form>
@@ -1416,10 +1469,10 @@ function renderAdmin(){
   const el=$('#admin'),head='<div class="title"><h1>Dashboard</h1><a class="btn-d" href="#/">Lihat toko</a></div>';
   if(!sb){el.innerHTML=head+'<p class="note">Dashboard belum terhubung. Isi config.js dengan data Supabase Anda (lihat README).</p>';return}
   if(!CAN){el.innerHTML=head+`<form method="post" id="lg" class="afg"><h3 class="fh" style="grid-column:1/-1">Masuk admin</h3>${ED?'<p class="note">Draft Anda dipertahankan di tab ini. Masuk kembali untuk melanjutkan.</p>':''}${fi('Surel','email','','email')}${fi('Kata sandi','password','','password')}<div class="bar2" style="grid-column:1/-1"><button class="btn-d">Masuk</button></div>${LERR?`<p class="flash">${esc(LERR)}</p>`:''}</form>`;return}
-  const tabs=[['produk','Produk'],['kronologi','Kronologi'],['tampilan','Tampilan'],['pesanan','Pesanan'],['laporan','Laporan']],fl=FL;FL='';
-  const body=ED?formHTML():AT==='produk'?listP():AT==='kronologi'?listK():AT==='tampilan'?listT():AT==='laporan'?report():listO();
+  const tabs=[['produk','Produk'],['kronologi','Kronologi'],['tampilan','Tampilan'],['pesanan','Pesanan'],['laporan','Laporan'],['pengaturan','Pengiriman & notifikasi']],fl=FL;FL='';
+  const body=ED?formHTML():AT==='produk'?listP():AT==='kronologi'?listK():AT==='tampilan'?listT():AT==='laporan'?report():AT==='pengaturan'?'<div class="studio" id="shippingSettings">Memuat…</div>':listO();
   el.innerHTML=head+`<nav class="atabs">${tabs.map(([k,l])=>`<button data-tab="${k}" aria-pressed="${AT===k}">${l}</button>`).join('')}<button data-a="out">Keluar</button></nav>${fl?`<p class="flash">${esc(fl)}</p>`:''}${body}`;
-  if(AT==='laporan'&&!ED)businessData();
+  if(AT==='laporan'&&!ED)businessData();if(AT==='pengaturan'&&!ED)shippingSettings();
 }
 const flash=m=>{
   if(!CAN)return;
