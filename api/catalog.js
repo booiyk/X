@@ -8,7 +8,7 @@ const url=p=>root+'/produk/'+encodeURIComponent(p.id);
 module.exports=async function catalog(req,res){
   if(!['GET','HEAD'].includes(req.method))return res.status(405).end();
   const {id}=req.query;
-  if(id!==undefined&&(typeof id!=='string'||!/^[-\w]{1,100}$/.test(id)))return res.status(404).end();
+  if(id!==undefined&&(typeof id!=='string'||!/^[-\w]{1,100}$/.test(id)))return res.status(404).setHeader('Content-Type','text/html; charset=utf-8').end(read('public/404.html'));
   try{
     const response=await fetch(setting('SUPABASE_URL')+'/rest/v1/products?hidden=eq.false&select=id,n,p,d,img,stock,x,preorder_date'+(id?'&id=eq.'+id:'&order=id'),{headers:{apikey:setting('SUPABASE_ANON_KEY')},signal:AbortSignal.timeout(6000)});
     if(!response.ok)throw Error();
@@ -17,7 +17,7 @@ module.exports=async function catalog(req,res){
       res.setHeader('Content-Type','application/xml; charset=utf-8');
       return res.end('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+[root+'/',...rows.map(url)].map(loc=>'<url><loc>'+xml(loc)+'</loc></url>').join('')+'</urlset>');
     }
-    const p=rows[0];if(!p)return res.status(404).end();
+    const p=rows[0];if(!p)return res.status(404).setHeader('Content-Type','text/html; charset=utf-8').end(read('public/404.html'));
     const title=p.n+' — Héritiers du Vide',desc=(p.d||title).slice(0,170);
     const images=(p.img?.trim().startsWith('[')?JSON.parse(p.img):[p.img]).filter(i=>typeof i==='string'&&i.startsWith('https://')&&!/\.(mov|mp4|webm)/i.test(i));
     const stock=Object.entries(p.stock||{}).some(([z,n])=>n>0&&!p.x?.includes(z));
