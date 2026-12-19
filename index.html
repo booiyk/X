@@ -622,7 +622,8 @@ const arr=v=>{
   return [];
 };
 const SZ=i=>{const z=arr(i.z);return z.length?z:i.s==='shoe'?['39','40','41','42','43','44']:['tee','hood','pants','coat'].includes(i.s)?['XS','S','M','L','XL','2XL']:['Satu ukuran']};
-const sold=(i,k)=>{const zs=SZ(i),xs=arr(i.x);return xs.length?xs.includes(zs[k]):false};
+const available=(i,z)=>i?.stock==null?Infinity:(Object.hasOwn(i.stock,z)?i.stock[z]:0);
+const sold=(i,k)=>{const z=SZ(i)[k];return arr(i.x).includes(z)||available(i,z)<1};
 const card=(i,k=0)=>`<a class="pcard rv" style="transition-delay:${Math.min(k,12)*40}ms" href="#/p/${encodeURIComponent(i.id)}"><div class="pimg">${pic(i)}</div><b>${esc(i.n)}</b><small>${R(i.p)}</small></a>`;
 const AN={coat:['Jaket Kulit Klasik','Mantel Wol Lama'],tee:['Kaos Grafis Lama','Kaos Lengan Panjang'],hood:['Hoodie Zip Lama','Hoodie Bordir'],pants:['Celana Denim Robek','Celana Lipit Wol'],shoe:['Bot Kerja Kulit','Sepatu Loafer'],bag:['Tas Pos Kulit','Tas Punggung Kanvas'],acc:['Topi Bulu Pemburu','Ikat Pinggang Paku'],gem:['Kalung Elang Perak','Anting Salib Perak']};
 const CSH={rtw:['coat','tee','hood','pants'],sepatu:['shoe'],tas:['bag'],aksesoris:['acc'],perhiasan:['gem']};
@@ -781,13 +782,13 @@ let lastCount=0;
 function drawCart(bounce){
   if(!LOADED) return;
   const n=cart.reduce((a,c)=>a+c.q,0);
-  $('#cn').textContent=n;$('#dsum').textContent=R(subtotal());$('#dgo').hidden=!n;
+  $('#cn').textContent=n;$('#dsum').textContent=R(subtotal());$('#dgo').hidden=!n&&!resumePayment();$('#dgo').textContent=n?'Checkout':'Lanjut pembayaran';
   if(bounce&&n>lastCount)bounceCart();
   lastCount=n;
   $('#ditems').innerHTML=n?cart.map((c,k)=>{
     const i=PM(c.id);
     if(!i)return `<div class="ditem"><div class="th">${S.tee}</div><div><b>Produk tidak dapat dimuat</b><small>${esc(c.z)}</small><button data-k="${k}" data-d="${-c.q}">Hapus</button></div><span>—</span></div>`;
-    return `<div class="ditem"><div class="th">${pic(i)}</div><div><b>${esc(i.n)}</b><small>${esc(c.z)}</small><div class="qty"><button data-k="${k}" data-d="-1" aria-label="Kurangi">−</button>${c.q}<button data-k="${k}" data-d="1" aria-label="Tambah">+</button></div></div><span>${R(i.p*c.q)}</span></div>`
+    return `<div class="ditem"><div class="th">${pic(i)}</div><div><b>${esc(i.n)}</b><small>${esc(c.z)}</small><div class="qty"><button data-k="${k}" data-d="-1" aria-label="Kurangi">−</button>${c.q}<button data-k="${k}" data-d="1" aria-label="Tambah" ${c.q>=available(i,c.z)?'disabled':''}>+</button></div></div><span>${R(i.p*c.q)}</span></div>`
   }).join(''):'<p class="emp">Keranjang Anda kosong.</p>';
   if(!$('#checkout').hidden)renderCo();
 }
@@ -796,7 +797,7 @@ $('#ditems').onclick=async e=>{
   const item=cart[b.dataset.k];if(!item)return;
   const {id,z}=item,delta=+b.dataset.d;
   try{
-    await updateCart(rows=>rows.map(c=>String(c.id)===String(id)&&c.z===z?{...c,q:c.q+delta}:c).filter(c=>c.q>0));
+    await updateCart(rows=>rows.map(c=>String(c.id)===String(id)&&c.z===z?{...c,q:delta>0&&c.q>=available(PM(id),z)?c.q:c.q+delta}:c).filter(c=>c.q>0));
     drawCart(false);
   }catch(err){const note=document.createElement('p');note.className='note';note.textContent=err.message;$('#ditems').append(note)}
 };
@@ -875,6 +876,7 @@ $('#pdp').onclick=async e=>{
     const id=pI.id,z=selZ,price=pI.p;
     try{await updateCart(rows=>{
       const found=rows.some(c=>String(c.id)===String(id)&&c.z===z);
+      if((rows.find(c=>String(c.id)===String(id)&&c.z===z)?.q||0)>=available(pI,z))throw Error('Stok tidak mencukupi');
       return found?rows.map(c=>String(c.id)===String(id)&&c.z===z?{...c,q:c.q+1}:c):[...rows,{id,z,q:1}];
     })}catch(err){addBtn.textContent=err.message;return}
     drawCart(true);
@@ -899,7 +901,7 @@ function renderKr(g){
 
 /* ===== checkout ===== */
 let step=1,info={},ship=25000,orderNo='',payErr='',placingOrder=false;
-try{const c=localStorage.getItem('x_co');if(c){const o=JSON.parse(c);if(o&&typeof o==='object'){if(o.step>=1&&o.step<=3)step=o.step;if(o.info&&typeof o.info==='object')info=o.info;if(o.ship===25000||o.ship===60000)ship=o.ship}}}catch(e){}
+try{const c=localStorage.getItem('x_co');if(c){const o=JSON.parse(c);if(o&&typeof o==='object'){if(o.step>=1&&o.step<=3)step=o.step;if(o.info&&typeof o.info==='object')info=o.info;if(Number.isSafeInteger(o.ship)&&o.ship>0)ship=o.ship}}}catch(e){}
 function saveCo(){try{localStorage.setItem('x_co',JSON.stringify({step,info,ship}))}catch(e){}}
 function clearCo(){try{localStorage.removeItem('x_co')}catch(e){}}
 let pendingOrder=null;
@@ -927,7 +929,39 @@ function readCheckoutInfo(form){
   return {...info,...v};
 }
 let lastStepRendered=null;
-const SH=[['Reguler (3–5 hari kerja)',25000],['Ekspres (1–2 hari kerja)',60000]];
+let rates=null,gateway=null,onlineReceipt=false;
+function shippingOptions(){
+  const country=info.country||'Indonesia';
+  const rows=rates??[{country:'Indonesia',province:'*',regular:25000,express:60000}];
+  const matches=rows.filter(r=>r.country===country);
+  const rate=matches.find(r=>r.province===info.prov?.trim())||matches.find(r=>r.province==='*');
+  return [['Reguler',rate?.regular],['Ekspres',rate?.express]].filter(([,fee])=>Number.isInteger(fee)&&fee>0);
+}
+function paymentActions(no){
+  return `<p style="margin:16px 0;overflow-wrap:anywhere">Pembayaran Midtrans · ${esc(no)}</p>
+    <button class="cbtn" data-payment="start" data-no="${esc(no)}">Bayar sekarang</button>
+    <button class="btn-l" data-payment="sync" data-no="${esc(no)}">Cek pembayaran</button>
+    <p role="status" id="payment-feedback"></p>`;
+}
+function resumePayment(){
+  try{
+    const no=localStorage.getItem('x_pay_due');
+    return no?paymentActions(no):'';
+  }catch{return ''}
+}
+async function handlePayment(button){
+  const {no,payment:action}=button.dataset,feedback=$('#payment-feedback');
+  button.disabled=true;feedback.textContent='Memeriksa pembayaran…';
+  try{
+    const result=await fetch('/api/payment',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({order_id:no,action})});
+    if(!result.ok)throw Error();
+    const data=await result.json();
+    if(data.url){location.assign(data.url);return}
+    feedback.textContent='Status pesanan: '+data.status;
+    if(data.status!=='menunggu'&&localStorage.getItem('x_pay_due')===no)localStorage.removeItem('x_pay_due');
+  }catch{feedback.textContent='Belum dapat dikonfirmasi. Coba lagi atau hubungi toko dengan nomor pesanan ini.'}
+  finally{button.disabled=false}
+}
 const PAY=['Transfer bank / virtual account','QRIS','Kartu kredit atau debit'];
 const PROV=['Aceh','Sumatera Utara','Sumatera Barat','Riau','Kepulauan Riau','Jambi','Bangka Belitung','Bengkulu','Sumatera Selatan','Lampung','DKI Jakarta','Jawa Barat','Banten','Jawa Tengah','DI Yogyakarta','Jawa Timur','Bali','Nusa Tenggara Barat','Nusa Tenggara Timur','Kalimantan Barat','Kalimantan Tengah','Kalimantan Selatan','Kalimantan Timur','Kalimantan Utara','Sulawesi Utara','Gorontalo','Sulawesi Tengah','Sulawesi Barat','Sulawesi Selatan','Sulawesi Tenggara','Maluku','Maluku Utara','Papua','Papua Barat','Papua Barat Daya','Papua Tengah','Papua Pegunungan','Papua Selatan'];
 function sumHTML(){
@@ -942,12 +976,14 @@ function sumHTML(){
 function leftHTML(){
   const bc=['Informasi','Pengiriman','Pembayaran'].map((l,k)=>step>k+1&&step<4?`<button data-s="${k+1}"${placingOrder||pendingOrder?' disabled':''}>${l}</button>`:`<span class="${step===k+1?'cu':''}">${l}</span>`).join('<span>›</span>');
   const head='';
+  const SH=shippingOptions();
+  if(step===4&&onlineReceipt)return `<div class="ok"><h2>Pesanan diterima</h2>${paymentActions(orderNo)}<p><a href="#/">Kembali ke toko</a></p></div>`;
   if(step===4)return `${head}<div class="ok"><h2>Pesanan diterima</h2><p>Nomor pesanan ${esc(orderNo)}.</p><p style="margin-top:12px">Belum ada pembayaran yang diproses. Kami akan menghubungi Anda untuk konfirmasi pembayaran sebelum pesanan diproses.</p><p style="margin-top:24px"><a class="btn-d" href="#/">Kembali ke toko</a></p></div>`;
-  if(!cart.length&&!pendingOrder)return `${head}${payErr?`<p class="flash" role="alert">${esc(payErr)}</p>`:''}<p>Keranjang Anda kosong.</p><p style="margin-top:20px"><a class="btn-d" href="#/pria">Lanjut belanja</a></p>`;
+  if(!cart.length&&!pendingOrder)return `${head}${resumePayment()}${payErr?`<p class="flash" role="alert">${esc(payErr)}</p>`:''}<p>Keranjang Anda kosong.</p><p style="margin-top:20px"><a class="btn-d" href="#/pria">Lanjut belanja</a></p>`;
   const adr=`${esc(info.address||'')}, ${esc(info.city||'')} ${esc(info.zip||'')}`;
   const zipDigits=info.country==='Singapura'?6:5;
   const top=`${head}<nav class="bc">${bc}</nav>`;
-  if(step===1)return `${top}<p class="ex">Pesanan dicatat dulu — pembayaran dikonfirmasi manual. Belum ada pembayaran online.</p>
+  if(step===1)return `${top}${resumePayment()}<p class="ex">${gateway?.enabled?'Pembayaran melalui Midtrans atau konfirmasi manual.':'Pesanan dicatat dulu — pembayaran dikonfirmasi manual. Belum ada pembayaran online.'}</p>
   <form id="f1" method="post"><h3>Kontak</h3><input type="email" name="email" placeholder="Surel" required value="${esc(info.email||'')}"><label class="chk"><input type="checkbox" name="news"${info.news?' checked':''}> Kirimi saya berita dan penawaran</label>
   <h3>Alamat pengiriman</h3><select name="country" aria-label="Negara"><option${!info.country||info.country==='Indonesia'?' selected':''}>Indonesia</option><option${info.country==='Singapura'?' selected':''}>Singapura</option><option${info.country==='Malaysia'?' selected':''}>Malaysia</option></select>
   <div class="row"><input name="fn" placeholder="Nama depan (opsional)" value="${esc(info.fn||'')}"><input name="ln" placeholder="Nama belakang" required value="${esc(info.ln||'')}"></div>
@@ -955,14 +991,20 @@ function leftHTML(){
   <div class="row"><input name="city" placeholder="Kota" required value="${esc(info.city||'')}">${info.country&&info.country!=='Indonesia'?`<input name="prov" placeholder="Wilayah / Negeri" required value="${esc(info.prov||'')}">`:`<select name="prov" aria-label="Provinsi" required><option value=""${!info.prov?' selected':''}>Pilih provinsi</option>${PROV.map(p=>`<option${p===info.prov?' selected':''}>${p}</option>`).join('')}</select>`}<input name="zip" placeholder="Kode pos" required pattern="[0-9]{${zipDigits}}" inputmode="numeric" title="Kode pos ${zipDigits} digit angka" value="${esc(info.zip||'')}"></div>
   <input name="phone" type="tel" placeholder="Telepon" required value="${esc(info.phone||'')}"><div class="cfoot"><button class="cbtn">Lanjut ke pengiriman</button></div></form>`;
   const rows=`<div class="box"><div><span>Kontak</span><span>${esc(info.email||'')}</span></div><div><span>Kirim ke</span><span>${adr}</span></div></div>`;
+  if(step===2&&!SH.length)return `${top}${rows}<p role="alert">Tarif untuk tujuan ini belum tersedia. Periksa alamat atau hubungi toko.</p><button class="btn-l" data-s="1">Ubah alamat</button>`;
   if(step===2)return `${top}${rows}<form method="post" id="f2"><h3>Metode pengiriman</h3>${SH.map(([l,c])=>`<label class="opt"><input type="radio" name="ship" value="${c}" ${c===ship?'checked':''}><span>${l}</span><span>${R(c)}</span></label>`).join('')}<div class="cfoot"><button class="cbtn">Lanjut ke pembayaran</button></div></form>`;
-  return `${top}${rows}${payErr?`<p class="flash" role="alert">${esc(payErr)}</p>`:''}${pendingOrder?'<p class="note">Konfirmasi ulang untuk memeriksa pesanan yang sama. Rincian pesanan dipertahankan sampai hasilnya diketahui.</p>':''}<form method="post" id="f3"><h3>Pembayaran</h3><p class="note" style="margin:0 0 14px">Belum ada pembayaran online. Pilih metode yang Anda inginkan — kami akan menghubungi Anda untuk konfirmasi pembayaran sebelum pesanan diproses.</p>${PAY.map((l,k)=>`<label class="opt"><input type="radio" name="pay" value="${esc(l)}"${placingOrder||pendingOrder?' disabled':''} ${info.pay===l||(!info.pay&&k===0)?'checked':''}><span>${l}</span></label>`).join('')}<div class="cfoot"><button class="cbtn"${placingOrder?' disabled':''}>${placingOrder?'Memproses…':pendingOrder?'Konfirmasi ulang pesanan':'Buat pesanan'}</button></div></form>`;
+  return `${top}${rows}${payErr?`<p class="flash" role="alert">${esc(payErr)}</p>`:''}${pendingOrder?'<p class="note">Konfirmasi ulang untuk memeriksa pesanan yang sama. Rincian pesanan dipertahankan sampai hasilnya diketahui.</p>':''}<form method="post" id="f3"><h3>Pembayaran</h3><p class="note" style="margin:0 0 14px">Manual: toko akan menghubungi Anda sebelum pesanan diproses. ${gateway?.enabled?'Midtrans: lanjutkan pembayaran setelah pesanan dibuat.'+(gateway.sandbox?' MODE UJI — jangan gunakan uang sungguhan.':''):''}</p>${(gateway?.enabled||info.pay==='Midtrans'&&pendingOrder?['Midtrans',...PAY]:PAY).map((l,k)=>`<label class="opt"><input type="radio" name="pay" value="${esc(l)}"${placingOrder||pendingOrder?' disabled':''} ${info.pay===l||(!info.pay&&k===0)?'checked':''}><span>${l==='Midtrans'?'Midtrans · online':'Manual · '+l}</span></label>`).join('')}<div class="cfoot"><button class="cbtn"${placingOrder?' disabled':''}>${placingOrder?'Memproses…':pendingOrder?'Konfirmasi ulang pesanan':'Buat pesanan'}</button></div></form>`;
 }
 function renderCo(){
   const ae=document.activeElement,aeInCo=ae&&$('#checkout').contains(ae),aeName=ae&&ae.name||'',aeS=ae&&typeof ae.selectionStart==='number'?ae.selectionStart:null,aeE=ae&&typeof ae.selectionEnd==='number'?ae.selectionEnd:null;
   const f1=document.querySelector('#f1');
   if(f1&&step!==4){try{info=readCheckoutInfo(f1)}catch(e){}}
   if(!LOADED){$('#checkout').innerHTML='<div class="cl"><div class="ci">Memuat…</div></div>';return}
+  if(!pendingOrder&&step>=2&&step<=3){
+    const options=shippingOptions();
+    if(!options.some(([,cost])=>cost===ship)){step=2;ship=options[0]?.[1]??null}
+    if(step===3&&info.pay==='Midtrans'&&!gateway?.enabled)delete info.pay;
+  }
   const stepChanged=lastStepRendered!==null&&lastStepRendered!==step;
   const dir=stepChanged?(step>lastStepRendered?'f':'b'):'';
   lastStepRendered=step;
@@ -994,7 +1036,7 @@ $('#checkout').addEventListener('submit',async e=>{
     await navigator.locks.request('x_checkout',async()=>{
       const shared=readPendingOrder(),receipt=JSON.parse(localStorage.getItem('x_order_result')||'null');
       if(!shared&&receipt&&(receipt.requestId===pendingOrder?.requestId||(receipt.requestId!==previousReceipt&&receipt.fingerprint===attemptedFingerprint))){
-        pendingOrder=null;orderNo=receipt.no;step=4;info={};ship=25000;
+        pendingOrder=null;onlineReceipt=!!receipt.online;orderNo=receipt.no;step=4;info={};ship=25000;
         cart=readCart()||[];clearCo();return;
       }
       if(shared&&((pendingOrder&&pendingOrder.requestId!==shared.requestId)||(!pendingOrder&&await checkoutFingerprint(shared.order.items,shared.order.info,shared.order.ship)!==attemptedFingerprint))){
@@ -1021,14 +1063,14 @@ async function placeCheckoutOrder(){
   if(!pendingOrder){
     let live=null;
     try{
-      const r=await sb.from('products').select('id,p,hidden,z,x,s').in('id',[...new Set(items.map(item=>item.id))]);
+      const r=await sb.from('products').select('id,p,hidden,z,x,s,stock').in('id',[...new Set(items.map(item=>item.id))]);
       if(r.error||!Array.isArray(r.data))throw r.error||new Error('verifikasi gagal');
       live=r.data;
     }catch(err){console.error(err);payErr='Tidak bisa memverifikasi keranjang, coba lagi.';return}
     const map=new Map(live.map(x=>[String(x.id),x]));
     const bad=items.some(c=>{
       const l=map.get(String(c.id));if(!l)return true;
-      if(l.hidden||l.p!==c.p)return true;
+      if(l.hidden||l.p!==c.p||c.q>available(l,c.z))return true;
       const li={z:l.z,x:l.x,s:l.s},zs=SZ(li);
       return !zs.includes(c.z)||sold(li,zs.indexOf(c.z));
     });
@@ -1044,7 +1086,9 @@ async function placeCheckoutOrder(){
     }else payErr='Hasil penyimpanan belum dapat dikonfirmasi. Coba lagi untuk memeriksa pesanan yang sama.';
     return;
   }
-  try{localStorage.setItem('x_order_result',JSON.stringify({requestId,no:order.no,fingerprint:await checkoutFingerprint(items,order.info,order.ship)}))}
+  onlineReceipt=order.info.pay==='Midtrans';
+  try{if(onlineReceipt)localStorage.setItem('x_pay_due',order.no);
+    localStorage.setItem('x_order_result',JSON.stringify({requestId,no:order.no,online:onlineReceipt,fingerprint:await checkoutFingerprint(items,order.info,order.ship)}))}
   catch(err){payErr='Pesanan tersimpan, tetapi konfirmasi browser gagal disimpan. Konfirmasi ulang pesanan yang sama.';return}
   // Sisakan tambahan belanja yang dibuat setelah pesanan mulai dikirim.
   await updateCart(rows=>rows.map(c=>{const sent=items.find(i=>i.id===String(c.id)&&i.z===c.z);return sent?{...c,q:c.q-sent.q}:c}).filter(c=>c.q>0),requestId);
@@ -1069,6 +1113,7 @@ $('#checkout').addEventListener('change',e=>{
 });
 $('#checkout').addEventListener('click',e=>{
   if(placingOrder||pendingOrder)return;
+  const pay=e.target.closest('[data-payment]');if(pay){handlePayment(pay);return}
   const s=e.target.closest('[data-s]');if(s){step=+s.dataset.s;payErr='';renderCo();scrollTo(0,0);return}
 });
 
@@ -1189,7 +1234,9 @@ const photosHTML=()=>`<div class="af">Foto &amp; video (maksimal 10, foto pertam
 function renderPG(){const g=$('#pgrid');if(!g)return;g.innerHTML=pgInner();const c=$('#pcount');if(c)c.textContent=PH.length+'/10';const f=$('#pf');if(f)f.disabled=PH.length>=10}
 function formHTML(){
   const d=ED.data,fields=`<fieldset style="border:0;padding:0;min-width:0"${ED.busy?' disabled':''}>`,btn='<div class="bar2"><button class="btn-d">Simpan</button><button type="button" class="btn-l" data-a="cancel">Batal</button></div>';
-  if(ED.kind==='p')return `<form method="post" id="af">${fields}<h3 class="fh">${ED.isNew?'Produk baru':'Ubah produk'}</h3><div class="afg">${fi('Nama','n',d.n)}${fi('Harga (Rp)','p',d.p,'number')}${fs('Untuk','g',GEN,d.g)}${fs('Kategori','c',CATO,d.c)}${fs('Tipe barang','s',TIPE,d.s)}${fi('Ukuran (pisah koma, kosong = bawaan)','z',arr(d.z).join(', '))}${fi('Ukuran habis (pisah koma)','x',arr(d.x).join(', '))}<div>${fc('Tampil di Koleksi Baru','nw',d.nw)}${fc('Sembunyikan dari toko','hidden',d.hidden)}</div></div><label class="af">Deskripsi<textarea name="d">${esc(d.d||'')}</textarea></label>${photosHTML()}${btn}</fieldset></form>`;
+  if(ED.kind==='p')return `<form method="post" id="af">${fields}<h3 class="fh">${ED.isNew?'Produk baru':'Ubah produk'}</h3><div class="afg">${fi('Nama','n',d.n)}${fi('Harga (Rp)','p',d.p,'number')}${fs('Untuk','g',GEN,d.g)}${fs('Kategori','c',CATO,d.c)}${fs('Tipe barang','s',TIPE,d.s)}${fi('Ukuran (pisah koma, kosong = bawaan)','z',arr(d.z).join(', '))}${fi('Nonaktifkan ukuran (pisah koma)','x',arr(d.x).join(', '))}
+  ${fi('Stok tersedia (mis. S=2, M=5, L=0). Ukuran kosong dianggap habis.','stockText',d.stockText??Object.entries(d.stock||{}).map(([z,q])=>z+'='+q).join(', '))}
+  <small>Ukuran bawaan: ${esc(SZ({...d,z:[]}).join(', '))}</small><div>${fc('Tampil di Koleksi Baru','nw',d.nw)}${fc('Sembunyikan dari toko','hidden',d.hidden)}</div></div><label class="af">Deskripsi<textarea name="d">${esc(d.d||'')}</textarea></label>${photosHTML()}${btn}</fieldset></form>`;
   return `<form method="post" id="af">${fields}<h3 class="fh">${ED.isNew?'Barang arsip baru':'Ubah barang arsip'}</h3><div class="afg">${fi('Nama','n',d.n)}${fi('Harga (Rp)','p',d.p,'number')}${fs('Untuk','g',String(d.season||'').includes(':')?GEN:[...GEN,['both','Pria dan Wanita (format lama)']],String(d.season||'').includes(':')?String(d.season||'').split(':')[0]:'both')}${fs('Kategori','c',CATO,String(d.season||'').split(':')[1]||catOf(d.s))}${fs('Tipe barang','s',TIPE,d.s)}</div>${photosHTML()}${btn}</fieldset></form>`;
 }
 function editorBusy(edit,on){edit.busy=on;if(ED===edit){const fields=$('#af fieldset');if(fields)fields.disabled=on}}
@@ -1216,8 +1263,10 @@ function listT(){
 }
 function listO(){
   if(ORDERSERR)return '<p class="note" role="alert">Gagal memuat seluruh pesanan. Periksa koneksi Anda lalu muat ulang halaman.</p>';
+  const transitions={baru:['lunas','diproses','dibatalkan','kedaluwarsa'],menunggu:['lunas','dibatalkan','kedaluwarsa'],lunas:['diproses','refund'],diproses:['dikirim','refund'],dikirim:['selesai','retur','refund'],selesai:['retur','refund'],retur:['refund']};
+  const options=o=>[o.status,...(transitions[o.status]||[]).filter(s=>o.info?.pay!=='Midtrans'||(o.status==='menunggu'?!o.payment_url&&s!=='lunas':s!=='refund'))];
   const shown=ORDERS.slice(0,ORDERS_SHOWN);
-  return (ORDERS.length?`<div class="bar2">${daBtn('orders',ORDERS.length)}</div>${daWarn('orders',ORDERS.length)}`:'')+(ORDERS.length?shown.map(o=>{const n=o.info||{};return `<div class="ar2"><div></div><div>${esc(o.no)} · ${esc((n.fn||'')+' '+(n.ln||''))}<small>${new Date(o.ts).toLocaleString('id-ID')} · ${R(o.total||0)} · ${(o.items||[]).map(x=>esc(x.n)+' ('+esc(x.z)+') ×'+esc(x.q)).join(', ')}<br>${esc(n.address||'')}, ${esc(n.city||'')} ${esc(n.zip||'')} · ${esc(n.email||'')} · ${esc(n.phone||'')}</small></div><select data-st="${o.id}"${statusUpdates.has(o.id)?' disabled':''}>${['baru','diproses','dikirim','selesai'].map(s=>`<option${s===(statusUpdates.get(o.id)?.value||o.status)?' selected':''}>${s}</option>`).join('')}</select></div>`}).join('')+(ORDERS.length>ORDERS_SHOWN?`<p class="note">Menampilkan ${shown.length} dari ${ORDERS.length} pesanan. <button class="btn-l" data-a="moreO">Muat lagi</button></p>`:''):'<p class="note">Belum ada pesanan.</p>');
+  return (ORDERS.length?`<div class="bar2">${daBtn('orders',ORDERS.length)}</div>${daWarn('orders',ORDERS.length)}`:'')+(ORDERS.length?shown.map(o=>{const n=o.info||{};return `<div class="ar2"><div></div><div style="min-width:0;overflow-wrap:anywhere">${esc(o.no)} · ${esc((n.fn||'')+' '+(n.ln||''))}<small>${new Date(o.ts).toLocaleString('id-ID')} · ${R(o.total||0)} · ${(o.items||[]).map(x=>esc(x.n)+' ('+esc(x.z)+') ×'+esc(x.q)).join(', ')}<br>${esc(n.address||'')}, ${esc(n.city||'')}, ${esc(n.prov||'')} ${esc(n.zip||'')} · ${esc(n.country||'')}<br>${esc(n.service||'Ongkir')} ${R(o.ship||0)} · ${esc(n.pay||'')} · ${esc(n.email||'')} · ${esc(n.phone||'')}</small></div><select data-st="${o.id}"${statusUpdates.has(o.id)?' disabled':''}>${options(o).map(s=>`<option${s===(statusUpdates.get(o.id)?.value||o.status)?' selected':''}>${esc(s==='menunggu'?'Menunggu pembayaran':s)}</option>`).join('')}</select></div>`}).join('')+(ORDERS.length>ORDERS_SHOWN?`<p class="note">Menampilkan ${shown.length} dari ${ORDERS.length} pesanan. <button class="btn-l" data-a="moreO">Muat lagi</button></p>`:''):'<p class="note">Belum ada pesanan.</p>');
 }
 function renderAdmin(){
   const el=$('#admin'),head='<div class="title"><h1>Dashboard</h1><a class="btn-d" href="#/">Lihat toko</a></div>';
@@ -1304,6 +1353,13 @@ $('#admin').addEventListener('click',async e=>{
     else if(a==='delask'){CA=t.dataset.k;CD='';renderAdmin()}
     else if(a==='delno'){CA='';renderAdmin()}
     else if(a==='delall'){const k=t.dataset.k,mediaUrls=(k==='products'?ALL:k==='archive'?ARC:[]).flatMap(imgList);await ok(sb.rpc('admin_delete_all',{p_table:k}));if(epoch!==authVersion)return;const clean=await cleanupMedia(mediaUrls);if(epoch!==authVersion)return;CA='';await loadAll();if(epoch===authVersion)flash('Semua data dihapus'+cleanupNote(clean))}
+    else if(a==='syncPay'){
+      const order=ORDERS.find(o=>o.id===id);if(!order)return;
+      const response=await fetch('/api/payment',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({order_id:order.no,action:'sync'})});
+      if(epoch!==authVersion)return;
+      if(!response.ok)throw Error('Status Midtrans belum tersedia');
+      await loadAll();
+    }
     else if(a==='moreO'){ORDERS_SHOWN+=50;renderAdmin()}
     else if(a==='seed')await seed('p');
     else if(a==='seedA')await seed('a');
@@ -1330,8 +1386,9 @@ $('#admin').addEventListener('change',async e=>{
     }
     else if(t.dataset.st){
       const id=t.dataset.st,order=ORDERS.find(o=>o.id===id);if(!order||statusUpdates.has(id))return;
+      if(['lunas','refund','dibatalkan','kedaluwarsa'].includes(t.value)&&!confirm('Ubah menjadi '+t.value+'? Pastikan transaksi sudah sesuai. Perubahan manual tidak memindahkan uang.')){t.value=order.status;return}
       const old=order.status,operation={value:t.value};statusUpdates.set(id,operation);t.disabled=true;
-      try{await ok(sb.from('orders').update({status:operation.value}).eq('id',id));if(epoch!==authVersion)return;++loadSeq;const current=ORDERS.find(o=>o.id===id);if(current)current.status=operation.value}
+      try{await ok(sb.from('orders').update({status:operation.value}).eq('id',id));if(epoch!==authVersion)return;++loadSeq;const current=ORDERS.find(o=>o.id===id);if(current)current.status=operation.value;if(AT==='pesanan'&&!ED)renderAdmin()}
       catch(err){if(epoch!==authVersion)return;t.value=old;throw err}
       finally{
         if(statusUpdates.get(id)===operation)statusUpdates.delete(id);
@@ -1348,6 +1405,10 @@ $('#admin').addEventListener('submit',async e=>{
   const edit=ED,gone=PHDEL.slice(),data=editorData(e.target,edit);
   if(!data.n){e.target.querySelector('.flash')?.remove();const m=document.createElement('p');m.className='flash';m.textContent='Nama produk wajib diisi.';e.target.prepend(m);return}
   if(!(data.p>0)){e.target.querySelector('.flash')?.remove();const m=document.createElement('p');m.className='flash';m.textContent='Harga harus lebih dari Rp 0.';e.target.prepend(m);return}
+  if(edit.kind==='p'){
+    try{data.stock=parseStock(data.stockText,SZ(data));delete data.stockText}
+    catch(error){const msg=document.createElement('p');msg.className='flash';msg.textContent=error.message;e.target.prepend(msg);return}
+  }
   edit.data={...edit.data,...data};editorBusy(edit,true);
   try{
     await saveEditor(edit,data);
@@ -1373,9 +1434,18 @@ async function saveEditor(edit,data){
   edit.revision=result.data.revision;edit.isNew=false;
 }
 const csv=s=>String(s||'').split(',').map(x=>x.trim()).filter(Boolean);
+function parseStock(text,sizes){
+  const stock=Object.create(null);
+  for(const pair of csv(text)){
+    const [size,qty,...extra]=pair.split('=').map(v=>v.trim());
+    if(extra.length||!sizes.includes(size)||Object.hasOwn(stock,size)||!/^\d{1,9}$/.test(qty||''))throw Error('Periksa stok dan ukuran: '+pair);
+    stock[size]=Number(qty);
+  }
+  return stock;
+}
 function editorData(form,edit){
   const f=new FormData(form),base={n:String(f.get('n')||'').trim(),p:Math.max(0,Math.trunc(+f.get('p')||0)),s:f.get('s'),img:PH.length>1?JSON.stringify(PH):(PH[0]||'')};
-  return edit.kind==='p'?{...base,g:f.get('g'),c:f.get('c'),nw:f.has('nw'),hidden:f.has('hidden'),d:String(f.get('d')||'').trim(),z:csv(f.get('z')),x:csv(f.get('x'))}:{...base,season:(f.get('g')==='both'&&edit.data.season)?edit.data.season:f.get('g')+':'+f.get('c')};
+  return edit.kind==='p'?{...base,g:f.get('g'),c:f.get('c'),nw:f.has('nw'),hidden:f.has('hidden'),d:String(f.get('d')||'').trim(),z:csv(f.get('z')),x:csv(f.get('x')),stockText:String(f.get('stockText')||'')}:{...base,season:(f.get('g')==='both'&&edit.data.season)?edit.data.season:f.get('g')+':'+f.get('c')};
 }
 
 /* ===== Supabase ===== */
@@ -1420,6 +1490,15 @@ async function loadAll(){
   try{
     const [p,a,c,o]=await Promise.all([readCatalog('products'),readCatalog('archive'),sb.from('site').select('data').eq('id','config').maybeSingle(),CAN?readCatalog('orders','ts',false):Promise.resolve({data:[],error:null})]);
     if(mySeq!==loadSeq)return;
+    if(p.data?.some(row=>row.stock!=null)){
+      const [tariffs,mode]=await Promise.allSettled([
+        sb.from('shipping_rates').select('country,province,regular,express'),
+        Promise.resolve().then(()=>fetch('/api/payment',{signal:AbortSignal.timeout(4000)})).then(r=>r.json())
+      ]);
+      if(mySeq!==loadSeq)return;
+      rates=tariffs.value?.data||[];
+      gateway=mode.value||null;
+    }
     if(!p.error&&Array.isArray(p.data)){ALL=p.data;LOADERR=false;if(!ALL.length){ITEMS=DEF}else{ITEMS=ALL.filter(x=>!x.hidden);if(!ITEMS.some(x=>x.g==='wanita'))ITEMS=ITEMS.concat(DEF.filter(x=>x.g==='wanita'))}}else{ITEMS=[];LOADERR=true}
     SAMPLE=ITEMS.some(x=>typeof x.id==='number');
     ARCHERR=!!a.error||!Array.isArray(a.data);

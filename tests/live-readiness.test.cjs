@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {createServer}=require('node:http');
 const {main}=require('./live-readiness.cjs');
 
-const chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const chrome=process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const tables=['products','archive','site'];
 const writeMethods=['POST','PUT','PATCH','DELETE'];
 
