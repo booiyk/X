@@ -10,7 +10,7 @@ module.exports=async function catalog(req,res){
   const {id}=req.query;
   if(id!==undefined&&(typeof id!=='string'||!/^[-\w]{1,100}$/.test(id)))return res.status(404).setHeader('Content-Type','text/html; charset=utf-8').end(read('public/404.html'));
   try{
-    const response=await fetch(setting('SUPABASE_URL')+'/rest/v1/products?hidden=eq.false&select=id,n,p,d,img,stock,x,preorder_date'+(id?'&id=eq.'+id:'&order=id'),{headers:{apikey:setting('SUPABASE_ANON_KEY')},signal:AbortSignal.timeout(6000)});
+    const response=await fetch(setting('SUPABASE_URL')+'/rest/v1/products?hidden=eq.false&select=id,n,p,d,img,stock,x,preorder_date,coming'+(id?'&id=eq.'+id:'&order=id'),{headers:{apikey:setting('SUPABASE_ANON_KEY')},signal:AbortSignal.timeout(6000)});
     if(!response.ok)throw Error();
     const rows=await response.json();
     if(!id){
@@ -20,7 +20,7 @@ module.exports=async function catalog(req,res){
     const p=rows[0];if(!p)return res.status(404).setHeader('Content-Type','text/html; charset=utf-8').end(read('public/404.html'));
     const title=p.n+' — Héritiers du Vide',desc=(p.d||title).slice(0,170);
     const images=(p.img?.trim().startsWith('[')?JSON.parse(p.img):[p.img]).filter(i=>typeof i==='string'&&i.startsWith('https://')&&!/\.(mov|mp4|webm)/i.test(i));
-    const stock=Object.entries(p.stock||{}).some(([z,n])=>n>0&&!p.x?.includes(z));
+    const stock=!p.coming&&Object.entries(p.stock||{}).some(([z,n])=>n>0&&!p.x?.includes(z));
     const product={'@context':'https://schema.org','@type':'Product',name:p.n,description:desc,image:images,sku:p.id,
       offers:{'@type':'Offer',price:p.p,priceCurrency:'IDR',url:url(p),availability:'https://schema.org/'+(stock?(p.preorder_date?'PreOrder':'InStock'):'OutOfStock')}};
     const html=read('index.html').replace('src="config.js"','src="/config.js"').replace('<head>','<head><link rel="canonical" href="'+url(p)+'">')
