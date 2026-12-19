@@ -7,10 +7,30 @@
     }
   },
   "rewrites": [
-    {"source": "/", "destination": "/api/storefront"},
-    {"source": "/index", "destination": "/api/storefront"},
-    {"source": "/admin", "destination": "/api/admin"},
-    {"source": "/config.js", "destination": "/api/config"}
+    {
+      "source": "/",
+      "destination": "/api/storefront"
+    },
+    {
+      "source": "/index",
+      "destination": "/api/storefront"
+    },
+    {
+      "source": "/admin",
+      "destination": "/api/admin"
+    },
+    {
+      "source": "/config.js",
+      "destination": "/api/config"
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "/api/catalog"
+    },
+    {
+      "source": "/produk/:id",
+      "destination": "/api/catalog?id=:id"
+    }
   ],
   "headers": [
     {
@@ -18,7 +38,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js 'sha256-zi73m5+19xDQJuWl0MaMbF330TkTX5K+271luVuMOyU='; script-src-attr 'none'; style-src 'sha256-D36k9geDeBsSFqosZgWISLtKxO3x+uGLYvnQKzhJ9yY='; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https://luvmqahvvlkrrlromxnl.supabase.co; media-src 'self' blob: https://luvmqahvvlkrrlromxnl.supabase.co; font-src https://fonts.gstatic.com; connect-src 'self' https://luvmqahvvlkrrlromxnl.supabase.co; frame-ancestors 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests"
+          "value": "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js 'sha256-grFG7B6r+uBvphQzPoQutEoZXB/MrKtTKwGsCRd99L8='; script-src-attr 'none'; style-src 'sha256-L1nIcxF9yZjZayJV8Z7QnAX2PMa0hJNRNTHQJcNAA6Q='; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https://luvmqahvvlkrrlromxnl.supabase.co; media-src 'self' blob: https://luvmqahvvlkrrlromxnl.supabase.co; font-src https://fonts.gstatic.com; connect-src 'self' https://luvmqahvvlkrrlromxnl.supabase.co; frame-ancestors 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; upgrade-insecure-requests"
         },
         {
           "key": "X-Frame-Options",
