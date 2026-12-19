@@ -3,7 +3,9 @@
 Frontend tanpa build. Toko untuk pembeli ada di alamat utama, dashboard admin di `/admin`.
 Halaman dan `config.js` disajikan lewat Vercel Functions agar respons melewati cache aset statis.
 Data produk, foto, dan video disimpan di **Supabase** (gratis), situs di-host di **Vercel**.
-Pesanan checkout disimpan di Supabase; pembayaran dikonfirmasi manual dan belum terhubung ke payment gateway.
+Pesanan checkout disimpan di Supabase; pembayaran manual dan Midtrans Snap tersedia sesuai konfigurasi.
+
+**V2 memerlukan [migrasi, pengisian stok dan langkah rilis di V2.md](V2.md).** Petunjuk schema 20261207 di bawah berlaku sebelum migrasi V2.
 
 ## Isi paket
 - `index.html` — toko dan dashboard
@@ -252,7 +254,7 @@ Buka `alamat-situs/admin` (tidak ada tautannya di toko, hanya Anda yang tahu), l
 - Alamat pembeli tersimpan di tabel `orders` dan hanya bisa dibaca admin.
 - Foto hero bawaan adalah karya seniman lain. Pastikan Anda punya izin memakainya, atau ganti lewat dashboard.
 - Sebelum `config.js` diisi, toko tetap tampil dengan produk contoh, tetapi dashboard belum bisa dipakai.
-- Pembayaran: belum ada. Saat siap, tambahkan Midtrans atau Xendit lewat fungsi server di Vercel (`/api`).
+- Pembayaran V2 mengikuti panduan [V2.md](V2.md).
 - Foto hero bawaan adalah mockup kaos dari Pngtree. Pastikan Anda punya izin memakainya, atau ganti lewat dashboard.
 
 ## Menerapkan perbaikan keamanan (wajib, sekali saja)

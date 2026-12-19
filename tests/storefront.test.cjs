@@ -449,9 +449,10 @@ test('order confirmation does not claim an email was sent',()=>{
 });
 
 async function waitFor(predicate){
-  for(let i=0;i<30;i++){
+  const deadline=Date.now()+2000;
+  while(Date.now()<deadline){
     if(predicate())return;
-    await new Promise(r=>setImmediate(r));
+    await new Promise(r=>setTimeout(r,2));
   }
   assert.fail('Expected asynchronous operation did not start');
 }
@@ -1423,4 +1424,20 @@ test('a different pending order is shown for review before a retry is sent',asyn
   assert.match(b.elements.get('#checkout').innerHTML,/pesanan tertunda dari tab lain/);
   assert.equal(b.evaluate('pendingOrder.requestId'),requests[0].requestId);
   assert.equal(savedItems(sharedStorage).some(c=>c.id==='next'),true);
+});
+
+test('V2 stock follows sizes and rejects ambiguous counts',()=>{
+  const app=boot();
+  assert.equal(app.evaluate("parseStock('M=3, L=0',['M','L']).M"),3);
+  assert.throws(()=>app.evaluate("parseStock('M=2, M=4',['M'])"));
+  assert.throws(()=>app.evaluate("parseStock('M=-1',['M'])"));
+  assert.equal(app.evaluate("sold({z:['S','M'],stock:{M:1}},0)"),true);
+  assert.equal(app.evaluate("sold({z:['S','M'],stock:{M:1}},1)"),false);
+});
+test('V2 uses province overrides and blocks destinations without a rate',()=>{
+  const app=boot();
+  app.evaluate("rates=[{country:'Indonesia',province:'*',regular:25000},{country:'Indonesia',province:'Bali',regular:32000}];info={country:'Indonesia',prov:'Bali'}");
+  assert.equal(app.evaluate('shippingOptions()[0][1]'),32000);
+  app.evaluate("info.country='Malaysia'");
+  assert.equal(app.evaluate('shippingOptions().length'),0);
 });
