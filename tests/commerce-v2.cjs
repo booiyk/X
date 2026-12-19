@@ -22,7 +22,7 @@ async function run(){
         if not exists(select from pg_roles where rolname='authenticated') then create role authenticated; end if;
       end $$;
       create schema auth; create schema storage;
-      create table auth.users(id uuid primary key,email text);
+      create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
       create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
       create table storage.buckets(id text primary key,name text,public boolean);
       create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text,name text,metadata jsonb);
@@ -31,6 +31,7 @@ async function run(){
       insert into products(id,n,p) values('A','Tee',100000);
       ${sql('migrations/20261219_commerce_v2.sql')}
       ${sql('migrations/20261219_commerce_v2.sql')}
+      ${sql('migrations/20261220_store.sql')}
     `);
     const item={id:'A',n:'Tee',p:100000,z:'M',q:1};
     const make=(items=[item],ship=25000,info=customerInfo)=>{
@@ -65,6 +66,26 @@ async function run(){
     await a.query("update orders set payment_url='creating' where status='menunggu';update orders set payment_url='https://app.sandbox.midtrans.com/snap/test' where status='menunggu'");
     for(const state of ['lunas','diproses','dikirim','retur','refund'])await set(online,state);
     assert.equal(await stock(),0);
+    await a.query("update products set stock='{\"M\":2}';insert into vouchers values('HEMAT',5000,true);insert into store_costs values('A',30000,500)");
+    const promo=make([item],31000,{...customerInfo,voucher:'HEMAT'});
+    await assert.rejects(buy(a,promo),/total/);
+    promo[1].total-=5000;await buy(b,promo);
+    const row=(await a.query('select cost_total,hold_until,ts from orders where request_id=$1',[promo[0]])).rows[0];
+    assert.equal(+row.cost_total,30000);
+    assert.ok(Math.abs(+row.hold_until-Number(row.ts)-43200000)<5000);
+    const lookup=email=>b.query('select track_purchase($1,$2) as result',[promo[1].no,email]).then(r=>r.rows[0].result);
+    assert.equal(await lookup('wrong@example.org'),null);
+    assert.equal((await lookup(customerInfo.email)).status,'menunggu');
+    await a.query('select expire_store_orders()');assert.equal(await stock(),1);
+    await a.query("alter table orders disable trigger order_transition;update orders set hold_until=now()-interval '1 second' where status='menunggu';alter table orders enable trigger order_transition;select expire_store_orders();select expire_store_orders()");
+    assert.equal(await stock(),2);assert.equal((await lookup(customerInfo.email)).status,'kedaluwarsa');
+    const quote=(await a.query(`insert into delivery_quotes(zip,items,service,price) values('12345','[{"id":"A","q":1,"p":100000}]','Courier',9000) returning id`)).rows[0].id;
+    const delivery=make([item],9000,{...customerInfo,quote});
+    await assert.rejects(buy(b,make([item,item],9000,{...customerInfo,quote})),/tarif/);
+    await buy(b,delivery);
+    assert.equal(await stock(),1);
+    await a.query("insert into shipments select id,'JNE','123' from orders where request_id=$1",[delivery[0]]);
+    assert.equal((await b.query('select track_purchase($1,$2) as result',[delivery[1].no,customerInfo.email])).rows[0].result.tracking,'123');
     console.log('PASS stock, concurrent orders, retries, rates, payment, shipping, returns');
   }finally{
     await Promise.all([a.end(),b.end()]);

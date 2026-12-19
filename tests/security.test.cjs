@@ -77,7 +77,7 @@ test("CSP hashes match the exact inline script and stylesheet bytes",()=>{
 
 test("forms use POST and every third-party executable resource has SRI",()=>{
   const forms=[...html.matchAll(/<form\b[^>]*>/g)];
-  assert.equal(forms.length,6);
+  assert.equal(forms.length,10);
   for(const [tag] of forms)assert.match(tag,/method="post"/);
   assert.match(html,/detectSessionInUrl:false/);
   const resources=[...html.matchAll(/<(?:script|link)\b[^>]*>/g)].map(([tag])=>tag).filter(tag=>tag.includes("https://")&&(/<script/.test(tag)||/rel="stylesheet"/.test(tag)));

@@ -82,7 +82,7 @@ function fixtureHTML(){
   const marker=match[1].lastIndexOf('\n});');
   assert.ok(marker>0,'Application closure exists');
   const script=match[1].slice(0,marker)+'\nwindow.__app=expression=>eval(expression);'+match[1].slice(marker);
-  return original.replace(/<script\b[^>]*\bsrc=[^>]*>[\s\S]*?<\/script>/gi,'').replace(match[0],'<script>'+fixtureScript()+script+'</script>');
+  return original.replace(/<script\b[^>]*\bsrc=[^>]*>[\s\S]*?<\/script>/gi,'').replace(match[0],()=>'<script>'+fixtureScript()+script+'</script>');
 }
 
 function newState(){return {products:structuredClone(products),archive:[],recordWrites:[],orders:new Map(),orderCalls:[],adminOrders:[],orderReads:[],failOrdersPage:null,config:{},configWrites:[],uploads:[],failUploadSuffix:null,waitingOrders:[],holdOrders:false,waitingConfig:[],holdFirstConfig:false,directConfigWrites:0,cleanupResult:{claimed:[],retained:[]},cleanupCalls:[],removals:[]};}
@@ -227,6 +227,18 @@ async function main(){
       await tab.send('Input.dispatchKeyEvent',{type:'keyUp',key:value,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code});
     }
     const menuVisible=(tab,index,visible)=>tab.evaluate(`getComputedStyle(document.querySelectorAll('.hn-menu')[${index}]).visibility===${JSON.stringify(visible?'visible':'hidden')}`);
+    await scenario('customer favorites persist and order lookup renders on mobile',async contextId=>{
+      const tab=await page(contextId);
+      await tab.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+      await tab.app("location.hash='#/p/live';route(true)");
+      await until(()=>tab.evaluate('!!document.querySelector("#saveLook")'),'save product');
+      await tab.evaluate('document.querySelector("#saveLook").click()');
+      assert.equal(await tab.app("favorites().includes('live')"),true);
+      await tab.app("location.hash='#/akun';route(true)");
+      await until(()=>tab.evaluate('!!document.querySelector("#findOrder")'),'tracking available');
+      assert.equal(await tab.evaluate('document.querySelector("#shop").textContent.includes("Browser fixture live")'),true);
+      assert.equal(await tab.evaluate('document.documentElement.scrollWidth<=390'),true);
+    });
     await scenario('desktop dropdown closes after selection and reopens with mouse or keyboard',async contextId=>{
       const tab=await page(contextId);
       await tab.send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});

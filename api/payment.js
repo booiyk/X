@@ -14,7 +14,7 @@ module.exports=async function payment(req,res){
   const production=env.MIDTRANS_ENV==='production';
   const enabled=!!(env.MIDTRANS_SERVER_KEY&&env.SUPABASE_SERVICE_ROLE_KEY&&env.SUPABASE_URL&&
     (production||env.MIDTRANS_ENV==='sandbox'));
-  if(req.method==='GET')return res.json({enabled,sandbox:!production});
+  if(req.method==='GET')return res.json({enabled,sandbox:!production,courier:!!(env.BITESHIP_KEY&&env.ORIGIN_POSTAL_CODE&&env.SUPABASE_URL&&env.SUPABASE_SERVICE_ROLE_KEY)});
   if(req.method!=='POST')return res.status(405).end();
   if(!enabled)return res.status(503).end();
   const {order_id:no,action}=req.body||{};
