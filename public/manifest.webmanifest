@@ -1,1 +1,13 @@
-{"name":"Héritiers du Vide","short_name":"HDV","start_url":"/","scope":"/","display":"standalone","background_color":"#111111","theme_color":"#111111","icons":[{"src":"/hdv-192.png","sizes":"192x192","type":"image/png"},{"src":"/hdv-512.png","sizes":"512x512","type":"image/png"}]}
+{
+  "name": "Héritiers du Vide",
+  "short_name": "HDV",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#111111",
+  "theme_color": "#111111",
+  "icons": [
+    { "src": "/hdv-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/hdv-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

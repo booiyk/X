@@ -8,6 +8,7 @@ Pesanan checkout disimpan di Supabase; pembayaran manual dan Midtrans Snap terse
 **V2 memerlukan [migrasi, pengisian stok dan langkah rilis di V2.md](V2.md).** Petunjuk schema 20261207 di bawah berlaku sebelum migrasi V2.
 
 ## Isi paket
+
 - `index.html` — toko dan dashboard
 - `admin.html` — pintu masuk dashboard (membuka `/admin`)
 - `vercel.json` — pengaturan alamat bersih
@@ -105,8 +106,7 @@ respons menyertakan `Age` yang valid atau `X-Cache: HIT`. Rewrite di `vercel.jso
 mengarahkan `/`, `/index`, `/admin`, dan `/config.js` ke Function dengan header
 `no-store` pada responsnya. `api/*.js` memilih berkas tetap melalui
 `lib/serve-public.cjs`; query tidak digunakan untuk memilih atau mengubah berkas.
-GET mengirim byte source asli, HEAD hanya header, dan metode lain ditolak dengan
-405. Tidak ada dependency tambahan. Setiap request memakai Function sehingga
+GET mengirim byte source asli, HEAD hanya header, dan metode lain ditolak dengan 405. Tidak ada dependency tambahan. Setiap request memakai Function sehingga
 menambah pemakaian Function dan dapat menambah latensi dibanding aset statis.
 `includeFiles` memastikan ketiga berkas sumber masuk bundle Function.
 `outputDirectory: public` membatasi aset statis ke direktori kosong `public/`,
@@ -226,6 +226,7 @@ Chrome nyata pada localhost dengan backend fixture juga lulus untuk form checkou
 **SQL perlu diterapkan ulang** meskipun versi sebelumnya sudah berhasil dijalankan: fungsi `orders_insert_guard()` kini memiliki penguncian batas pesanan. Perubahan ini tidak menghapus data lama. Rincian reproduksi dan hasil perbaikannya ada di [laporan verifikasi](VERIFICATION-2026-12-07.md).
 
 ## 1. Siapkan Supabase (sekali saja)
+
 1. Daftar di supabase.com, lalu **New project**. Simpan kata sandi database-nya.
 2. Buka **SQL Editor → New query**, tempel seluruh isi `supabase.sql`, klik **Run**.
 3. Buka **Authentication → Users → Add user → Create new user**. Isi surel dan kata sandi Anda. Centang auto-confirm. Ini akun admin Anda. **Catat surelnya** — surel inilah yang harus diisi sebagai `ADMIN_EMAIL` di `supabase.sql` (lihat "Menerapkan perbaikan keamanan" di bawah).
@@ -233,22 +234,27 @@ Chrome nyata pada localhost dengan backend fixture juga lulus untuk form checkou
 5. Buka **Project Settings → API**. Salin **Project URL** dan kunci **anon public**, lalu tempel ke `config.js`.
 
 ## 2. Unggah ke GitHub
+
 1. Buat repository baru di github.com.
 2. **Add file → Upload files**, seret semua isi folder ini, lalu **Commit changes**. (Tidak ada folder `media` di repo ini — foto hero dan video diatur lewat dashboard Supabase di menu Tampilan.)
 
 ## 3. Pasang di Vercel
+
 1. Di vercel.com klik **Add New → Project → Import** repository tadi.
 2. Framework Preset: **Other**. Biarkan kolom Build Command dan Output Directory kosong. Klik **Deploy**.
 3. Situs aktif di `nama-proyek.vercel.app`. Domain sendiri bisa ditambah di **Settings → Domains**.
 
 ## 4. Memakai dashboard
+
 Buka `alamat-situs/admin` (tidak ada tautannya di toko, hanya Anda yang tahu), lalu masuk dengan akun tadi.
-- **Produk**: klik *Impor produk contoh* sekali untuk mengisi contoh, lalu ubah atau hapus. Foto diunggah langsung dari komputer atau ponsel.
+
+- **Produk**: klik _Impor produk contoh_ sekali untuk mengisi contoh, lalu ubah atau hapus. Foto diunggah langsung dari komputer atau ponsel.
 - **Kronologi**: kelola barang arsip untuk Pria dan Wanita. Pilih Untuk, Kategori (Siap Pakai, Sepatu, Tas, Aksesoris, Perhiasan), dan foto. Tiap kategori menjadi satu carousel di halaman Kronologi.
 - **Tampilan**: ganti foto hero Pria dan Wanita serta video layar penuh. Ada dua kolom video: satu untuk laptop (lebar) dan satu khusus HP (potret 9:16).
 - **Pesanan**: lihat pesanan masuk dan ubah statusnya.
 
 ## Catatan
+
 - Ukuran file maksimal di Supabase gratis 50 MB. Untuk video, pakai mp4 sekitar 5–15 detik dan di bawah 50 MB. Foto sebaiknya di bawah 500 KB.
 - Kunci `anon` boleh publik. **Jangan** pernah menaruh kunci `service_role` di file mana pun.
 - Alamat pembeli tersimpan di tabel `orders` dan hanya bisa dibaca admin.
@@ -258,7 +264,9 @@ Buka `alamat-situs/admin` (tidak ada tautannya di toko, hanya Anda yang tahu), l
 - Foto hero bawaan adalah mockup kaos dari Pngtree. Pastikan Anda punya izin memakainya, atau ganti lewat dashboard.
 
 ## Menerapkan perbaikan keamanan (wajib, sekali saja)
+
 Perbaikan bug 27–28 Nov dan 7 Desember 2026 mengubah `supabase.sql`. File di repo saja tidak mengubah database. **Untuk instalasi X yang sudah diperbarui, gunakan migrasi khusus pada bagian awal README agar email admin kustom tetap terjaga.** Langkah schema penuh berikut ditujukan untuk pemasangan awal atau instalasi lama yang belum memiliki schema keamanan dasar; tinjau perubahan sebelum menjalankannya:
+
 1. Buka `supabase.sql`, ganti `halo@heritiersduvide.id` di fungsi `is_admin()` dengan **surel login admin Supabase Anda** (akun dari langkah 1.3).
 2. Buka **SQL Editor → New query**, tempel seluruh isi `supabase.sql`, klik **Run**.
 3. Uji: masuk dashboard admin, ubah satu produk dan simpan. Kalau gagal menyimpan, surel di langkah 1 salah — ulangi dengan surel yang benar.
@@ -268,6 +276,7 @@ Perbaikan bug 27–28 Nov dan 7 Desember 2026 mengubah `supabase.sql`. File di r
 Yang berubah di database: hanya akun admin yang boleh menulis (termasuk membaca produk tersembunyi dan menulis `audit_log`); kedua role pengunjung/pengguna login dapat membaca produk publik; pesanan dibatasi dan kontak/alamat divalidasi (status dipaksa 'baru', waktu dari server, nomor/UUID unik, nama/harga items dari database, total diperiksa, ongkir hanya Rp25.000/Rp60.000, maks 20 pesanan per menit); RPC pesanan dapat dicoba ulang tanpa pesanan kedua; upload hanya gambar/video oleh admin (mimetype + ekstensi diperiksa); harga produk tidak boleh negatif dan nama tidak boleh kosong; aksi "hapus semua" dan pencatatannya di `audit_log` dilakukan dalam satu transaksi.
 
 ## Perubahan 27 Nov 2026 (perbaikan bug, ronde 2)
+
 - Halaman Wanita tidak lagi kosong: kalau Supabase belum punya produk wanita, katalog contoh wanita ikut tampil.
 - Kronologi tidak lagi menggandakan item sampai 12x; tiap barang arsip tampil 1x per putaran carousel.
 - Ukuran "habis" kini hanya dari data stok admin, bukan rumus acak.
@@ -285,6 +294,7 @@ Yang berubah di database: hanya akun admin yang boleh menulis (termasuk membaca 
 - Layout: judul toko + pencarian bisa wrap di HP, carousel diberi fade di tepi, menu dropdown bisa dibuka dengan keyboard, kutipan boleh wrap di layar kecil, banner cookie tidak menutupi footer.
 
 ## Perubahan 28 Nov 2026 (perbaikan audit bug, ronde 3)
+
 - **Keamanan (penting):** daftar pesanan admin tidak lagi menelan mentah jumlah item pesanan (stored XSS) — semua field kini di-escape. Total pesanan kini divalidasi dan dihitung ulang di server dari harga produk di database (trigger); ongkir hanya Rp25.000/Rp60.000; pesanan dibatasi maks 20 per menit. Kebijakan baca produk admin dan tulis audit_log kini hanya untuk akun admin; harga produk tidak boleh negatif dan nama tidak boleh kosong; upload media diperiksa ekstensi filenya juga.
 - **Checkout:** validasi keranjang kini fail-closed (gagal verifikasi = pesanan ditolak, bukan diloloskan) dan memeriksa ukuran masih tersedia; produk contoh tidak bisa dipesan; isi form checkout tersimpan saat halaman di-refresh; telepon wajib diisi dan kode pos harus 5 digit; fokus kursor tidak lagi hilang saat halaman checkout di-render ulang; header tidak lagi menutupi bagian atas checkout.
 - **Toko:** katalog contoh hanya tampil kalau database benar-benar kosong (bukan saat koneksi gagal — kalau gagal, tampil pesan error); tautan produk yang sudah dihapus menampilkan "Produk tidak ditemukan".
@@ -299,3 +309,7 @@ GitHub Actions menjalankan regresi JavaScript, Chrome, dan PostgreSQL fixture ta
 ## Pemeriksaan katalog sebelum promosi
 
 Lihat [pemeriksaan isi katalog](CATALOG-LAUNCH.md) untuk membuat lembar kerja deskripsi, ukuran, dan aset asli. Data contoh tidak dianggap materi siap jual.
+
+## Pemeliharaan kode
+
+Lihat [peta kode dan cara menjalankan formatter](docs/STRUKTUR-KODE.md).

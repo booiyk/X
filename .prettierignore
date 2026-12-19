@@ -1,0 +1,8 @@
+# Snapshots from third parties and generated files are not edited by hand.
+public/wilayah/
+**/package-lock.json
+
+# Historical audit reports, verification results, and release notes.
+AUDIT-*.md
+VERIFICATION-*.md
+V[0-9]*.md
