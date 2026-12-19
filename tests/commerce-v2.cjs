@@ -28,6 +28,9 @@ async function run(){
       create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text,name text,metadata jsonb);
       alter table storage.objects enable row level security;
       ${sql('supabase.sql')}
+      -- Model hosted table grants relevant to the dashboard. RLS still applies.
+      grant select on public.orders to authenticated;
+      grant update(status) on public.orders to authenticated;
       insert into products(id,n,p) values('A','Tee',100000);
       ${sql('migrations/20261219_commerce_v2.sql')}
       ${sql('migrations/20261219_commerce_v2.sql')}
@@ -166,10 +169,14 @@ async function run(){
     await login(owner);await review(true);
     assert.equal((await a.query('select status from orders where no=$1',[number])).rows[0].status,'lunas');
     await assert.rejects(review(true));
-    for(const phase of ['diproses','dikirim','selesai'])await set(transfer,phase);
+    const setAsAdmin=phase=>b.query('update public.orders set status=$1 where no=$2',[phase,number]);
     const transferTrack=()=>b.query('select track_purchase($1,$2) as result',[number,customerInfo.email]).then(r=>r.rows[0].result);
+    await login(customer);
+    assert.equal((await setAsAdmin('diproses')).rowCount,0);
     await login(owner);
-    await b.query("insert into shipments select id,'JNE','FIXTURE-JNE-001' from orders where no=$1",[number]);
+    assert.equal((await setAsAdmin('diproses')).rowCount,1);
+    assert.equal((await b.query("insert into shipments select id,'JNE','FIXTURE-JNE-001' from orders where no=$1",[number])).rowCount,1);
+    for(const phase of ['dikirim','selesai'])assert.equal((await setAsAdmin(phase)).rowCount,1);
     assert.deepEqual(
       Object.fromEntries(Object.entries(await transferTrack()).filter(([key])=>key!=='deadline')),
       {no:number,status:'selesai',courier:'JNE',tracking:'FIXTURE-JNE-001'}
