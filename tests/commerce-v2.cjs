@@ -33,7 +33,8 @@ async function run(){
       ${sql('migrations/20261219_commerce_v2.sql')}
       ${sql('migrations/20261220_store.sql')}
       ${sql('migrations/20261222_client_services.sql')}
-      select hdv_internal.capture_store();
+      ${sql('migrations/20261223_members.sql')}
+      update hdv_internal.snapshots set payload=jsonb_build_object('products',jsonb_build_array(100000));
     `);
     const item={id:'A',n:'Tee',p:100000,z:'M',q:1};
     const make=(items=[item],ship=25000,info=customerInfo)=>{
@@ -98,14 +99,36 @@ async function run(){
     await b.query("select open_case($1,'tukar','Ukuran M')",[delivery[1].no]);
     assert.equal((await b.query("select product_reviews('A') as reviews")).rows[0].reviews.length,0);
     await a.query("insert into store_team(email) values('staff@example.invalid')");
+    await b.query("insert into wish_items(product) values('A')");
+    const gift=(await a.query("insert into rewards(label,points) values('Test',10) returning id")).rows[0].id;
+    await b.query('select claim_reward($1)',[gift]);
+    await assert.rejects(b.query('select claim_reward($1)',[gift]));
     await login(staff);
+    assert.equal((await b.query('select * from wish_items')).rowCount,0);
+    assert.equal((await b.query('select * from pending_rewards()')).rowCount,0);
     assert.equal((await b.query('select count(*) n from store_cases')).rows[0].n,'2');
     await b.query("update store_cases set state='disetujui' where kind='ulasan'");
     assert.equal((await b.query("select product_reviews('A') as reviews")).rows[0].reviews[0].stars,5);
     await a.query('delete from store_team');
     assert.equal((await b.query('select count(*) n from store_cases')).rows[0].n,'0');
+    const owner=randomUUID();
+    await a.query("insert into auth.users values($1,'halo@heritiersduvide.id',now())",[owner]);
+    await login(owner);
+    assert.equal((await b.query('select * from pending_rewards()')).rowCount,1);
+    await b.query("update reward_claims set state='ditolak'");
+    const oid=(await a.query('select id from orders where no=$1',[delivery[1].no])).rows[0].id;
+    await b.query("select note_refund($1,'TEST-123')",[oid]);
+    assert.equal((await lookup(customerInfo.email)).status,'kedaluwarsa');
+    assert.equal((await b.query('select * from refund_records')).rowCount,1);
+    await assert.rejects(b.query("select note_refund($1,'TEST-123')",[oid]));
     await a.query('select hdv_internal.capture_store()');
     assert.equal((await a.query('select count(*) n from hdv_internal.snapshots')).rows[0].n,'1');
+    for(const table of ['orders','products','refund_records','reward_claims','wish_items','store_cases']){
+      await a.query(`create temporary table restored_${table} as select r.* from hdv_internal.snapshots s cross join lateral jsonb_populate_recordset(null::public.${table},coalesce(nullif(s.payload->'${table}','null'::jsonb),'[]'::jsonb)) r`);
+      const diff=await a.query(`(select to_jsonb(t) from restored_${table} t except all select to_jsonb(t) from ${table} t) union all (select to_jsonb(t) from ${table} t except all select to_jsonb(t) from restored_${table} t)`);
+      assert.equal(diff.rowCount,0,table);
+    }
+    console.log('PASS snapshot restoration, membership, refunds');
     console.log('PASS stock, concurrent orders, retries, rates, payment, shipping, returns');
   }finally{
     await Promise.all([a.end(),b.end()]);
