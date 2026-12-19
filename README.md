@@ -291,3 +291,11 @@ Yang berubah di database: hanya akun admin yang boleh menulis (termasuk membaca 
 - **Admin:** hapus foto di form edit baru benar-benar menghapus file setelah simpan berhasil; gagal simpan tidak lagi menghapus isian form; "hapus semua" kini ikut membersihkan file media; daftar pesanan dibatasi 50 terbaru dengan tombol "Muat lagi"; harga desimal ditolak dengan benar (step 1).
 - **Lainnya:** label batas video disamakan jadi 50 MB; font yang tidak dipakai dihapus; carousel Kronologi dengan 1 item tidak lagi bercelah; `og:url` diperbaiki ke x-official.vercel.app; kode mati dibersihkan.
 - **Masih perlu Anda:** jalankan `supabase.sql` baru di SQL Editor (lihat "Menerapkan perbaikan keamanan") — tanpa itu, validasi server di atas belum aktif di database live; ubah tipe arsip "Hoodie" dari tee menjadi hood lewat dashboard; sediakan gambar Open Graph yang lebih kecil (saat ini 2,4 MB).
+
+## Verifikasi rilis dan staging
+
+GitHub Actions menjalankan regresi JavaScript, Chrome, dan PostgreSQL fixture tanpa akses production. Gunakan [checklist checkout manual staging](docs/STAGING-CHECKOUT.md) untuk memverifikasi alur dari HP hingga bukti, pengiriman, dan resi.
+
+## Pemeriksaan katalog sebelum promosi
+
+Lihat [pemeriksaan isi katalog](CATALOG-LAUNCH.md) untuk membuat lembar kerja deskripsi, ukuran, dan aset asli. Data contoh tidak dianggap materi siap jual.

@@ -1,5 +1,5 @@
-// npm install --prefix /tmp/x-tests pg
-// NODE_PATH=/tmp/x-tests/node_modules node tests/commerce-v2.cjs
+// npm ci --ignore-scripts --prefix tests/fixtures
+// PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres bash tests/verify-postgres.sh
 // Requires a disposable local PostgreSQL cluster with CREATEDB and CREATEROLE.
 const {Client}=require('pg');
 const {readFileSync}=require('node:fs');
@@ -28,6 +28,9 @@ async function run(){
       create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text,name text,metadata jsonb);
       alter table storage.objects enable row level security;
       ${sql('supabase.sql')}
+      -- Model hosted table grants relevant to the dashboard. RLS still applies.
+      grant select on public.orders to authenticated;
+      grant update(status) on public.orders to authenticated;
       insert into products(id,n,p) values('A','Tee',100000);
       ${sql('migrations/20261219_commerce_v2.sql')}
       ${sql('migrations/20261219_commerce_v2.sql')}
@@ -166,6 +169,50 @@ async function run(){
     await login(owner);await review(true);
     assert.equal((await a.query('select status from orders where no=$1',[number])).rows[0].status,'lunas');
     await assert.rejects(review(true));
+    const setAsAdmin=phase=>b.query('update public.orders set status=$1 where no=$2',[phase,number]);
+    const transferTrack=()=>b.query('select track_purchase($1,$2) as result',[number,customerInfo.email]).then(r=>r.rows[0].result);
+    await login(customer);
+    assert.equal((await setAsAdmin('diproses')).rowCount,0);
+    await login(owner);
+    assert.equal((await setAsAdmin('diproses')).rowCount,1);
+    assert.equal((await b.query("insert into shipments select id,'JNE','FIXTURE-JNE-001' from orders where no=$1",[number])).rowCount,1);
+    for(const phase of ['dikirim','selesai'])assert.equal((await setAsAdmin(phase)).rowCount,1);
+    assert.deepEqual(
+      Object.fromEntries(Object.entries(await transferTrack()).filter(([key])=>key!=='deadline')),
+      {no:number,status:'selesai',courier:'JNE',tracking:'FIXTURE-JNE-001'}
+    );
+    assert.equal((await b.query('select track_purchase($1,$2) as result',[number,'unrelated@example.invalid'])).rows[0].result,null);
+
+    // A submitted proof does not extend the hold. Expiry releases stock once;
+    // after expiry an admin must reconcile separately, not approve stale proof.
+    const late=make([item],31000,{...customerInfo,pay:'Transfer bank / virtual account'});
+    const beforeLate=await stock();
+    await buy(a,late);
+    assert.equal(await stock(),beforeLate-1);
+    await login(customer);await action(late[1].no,'upload',proof);
+    const pending=(await b.query('select * from my_pending() where order_no=$1',[late[1].no])).rows[0];
+    assert.equal(pending.proof,'ditinjau');
+    assert.ok(+pending.deadline>Date.now());
+    const lateOrder=(await a.query('select id from orders where no=$1',[late[1].no])).rows[0].id;
+    await a.query('begin');
+    try {
+      await a.query("alter table orders disable trigger order_transition");
+      await a.query("update orders set hold_until=now()-interval '1 second' where id=$1",[lateOrder]);
+      await a.query("alter table orders enable trigger order_transition");
+      await a.query('commit');
+    } catch (error) {
+      await a.query('rollback');
+      throw error;
+    }
+    await a.query('select expire_store_orders();select expire_store_orders()');
+    assert.equal(await stock(),beforeLate);
+    assert.equal((await b.query('select * from my_pending() where order_no=$1',[late[1].no])).rowCount,0);
+    assert.equal((await b.query('select track_purchase($1,$2) as result',[late[1].no,customerInfo.email])).rows[0].result.status,'kedaluwarsa');
+    await login(owner);
+    await assert.rejects(b.query('select review_transfer(order_id,submitted,true) from payment_proofs where order_id=$1',[lateOrder]),/Periksa status atau reservasi/);
+    assert.equal(await stock(),beforeLate);
+    console.log('PASS complete manual transfer, customer tracking and late-proof reconciliation');
+
     await a.query("update shop_profile set maintenance=true");
     await assert.rejects(buy(a,make([item],31000)),/dijeda/);
     await a.query("update shop_profile set maintenance=false;update products set coming=true where id='A'");
