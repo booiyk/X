@@ -1,6 +1,11 @@
 // Supabase Database Webhook, configured separately for orders INSERT/UPDATE.
 const env=process.env;
 module.exports=async function notify(req,res){
+  if(req.method==='GET'){
+    res.setHeader('Cache-Control','no-store');
+    return res.json({email_enabled:!!(env.STORE_WEBHOOK_SECRET&&env.RESEND_API_KEY&&env.STORE_SENDER),
+      whatsapp_enabled:!!(env.STORE_WEBHOOK_SECRET&&env.WA_TOKEN&&env.WA_PHONE_ID&&env.WA_TEMPLATE&&env.WA_GRAPH_VERSION)});
+  }
   if(req.method!=='POST')return res.status(405).end();
   if(!env.STORE_WEBHOOK_SECRET||req.headers.authorization!=='Bearer '+env.STORE_WEBHOOK_SECRET)return res.status(401).end();
   const {schema,table,type,record:o,old_record:previous}=req.body||{};
@@ -12,7 +17,7 @@ module.exports=async function notify(req,res){
       body:JSON.stringify(body),signal:AbortSignal.timeout(7000)});
     if(!r.ok)throw Error();
   };
-  if(env.RESEND_API_KEY&&env.STORE_SENDER){
+  if(o.info.email&&env.RESEND_API_KEY&&env.STORE_SENDER){
     jobs.push(send('https://api.resend.com/emails',env.RESEND_API_KEY,{from:env.STORE_SENDER,to:[o.info.email],
       subject:'Status pesanan Héritiers du Vide',text:'Pesanan '+o.no+' · '+o.status+'\nLacak pesanan di https://x-official.vercel.app/#/akun'},
       {'Idempotency-Key':o.id+'-'+o.status}));

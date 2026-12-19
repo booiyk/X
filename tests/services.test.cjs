@@ -26,3 +26,17 @@ test('notifications require opt-in and a new status',async t=>{
   await notify(req,response());assert.equal(calls.length,0);
   record.status='lunas';await notify(req,response());assert.equal(calls.length,2);assert.equal(calls[1].to,'628123456789');
 });
+test('delivery channel switches exclude disabled recipients and hide credentials',async t=>{
+  Object.assign(process.env,{STORE_WEBHOOK_SECRET:'fixture',RESEND_API_KEY:'fixture',STORE_SENDER:'fixture',WA_TOKEN:'fixture',WA_PHONE_ID:'1',WA_TEMPLATE:'fixture',WA_GRAPH_VERSION:'v1'});
+  const mode=response();mode.setHeader=()=>{};
+  await notify({method:'GET'},mode);
+  assert.deepEqual(mode.data,{email_enabled:true,whatsapp_enabled:true});
+  const calls=[];
+  t.mock.method(global,'fetch',async url=>{calls.push(url);return Response.json({})});
+  const record={id:'A',no:'X-1',info:{alerts:true,email:null,phone:'08123456789'},status:'menunggu'};
+  const req={method:'POST',headers:{authorization:'Bearer fixture'},body:{schema:'public',table:'orders',type:'INSERT',record}};
+  await notify(req,response());
+  assert.equal(calls.length,1);assert.match(calls[0],/facebook/);
+  record.info={alerts:true,email:'a@example.invalid',phone:null};
+  await notify(req,response());assert.equal(calls.length,2);assert.match(calls[1],/resend/);
+});
