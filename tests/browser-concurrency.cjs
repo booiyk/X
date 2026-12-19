@@ -239,6 +239,28 @@ async function main(){
       assert.equal(await tab.evaluate('document.querySelector("#shop").textContent.includes("Browser fixture live")'),true);
       assert.equal(await tab.evaluate('document.documentElement.scrollWidth<=390'),true);
     });
+    await scenario('catalog grid, empty real collection, CSV and parcel label',async contextId=>{
+      const tab=await page(contextId);
+      assert.equal(await tab.app("ITEMS.some(i=>i.g==='wanita')"),false);
+      await tab.app("location.hash='#/pria/rtw';route(true)");
+      await until(()=>tab.evaluate("!!document.querySelector('[data-cols]')"),'layout');
+      await tab.evaluate("document.querySelector('[data-cols]').click()");
+      assert.equal(await tab.evaluate("localStorage.getItem('hdv_cols')"),'2');
+      assert.equal(await tab.app(`parseCatalog('id,revision,n,p,color,capsule,d\\n,,"Tee, test",5000,,,"ABC"')[0].n`),'Tee, test');
+      await tab.app("printParcel({no:'X-LABEL',info:{ln:'Test customer'},items:[{q:3}]})");
+      assert.equal(await tab.evaluate("document.querySelector('.parcel').textContent.includes('3 unit')"),true);
+    });
+    await scenario('customer recovery request, login and password form with fixture auth',async contextId=>{
+      const tab=await page(contextId);
+      await tab.app(`customerClient={auth:{getSession:async()=>({data:{session:window.signed}}),resetPasswordForEmail:async()=>{window.requested=true;return {}},signInWithPassword:async()=>({data:{session:window.signed=true}}),updateUser:async()=>{window.changed=true;return {}}},rpc:async()=>({data:[]}),from:()=>({select:async()=>({data:[]})})};location.hash='#/akun';route(true)`);
+      await until(()=>tab.evaluate("!!document.querySelector('#customerLogin button[type=button]')"),'recovery button');
+      await tab.evaluate("document.querySelector('#customerLogin input').value='demo@example.invalid';document.querySelector('#customerLogin button[type=button]').click()");
+      await until(()=>tab.evaluate('window.requested'),'recovery invoked');
+      await tab.evaluate("document.querySelector('#customerLogin input[type=password]').value='fixture-only';document.querySelector('#customerLogin').requestSubmit()");
+      await until(()=>tab.evaluate("!!document.querySelector('#leaveAccount')"),'login');
+      await tab.evaluate("document.querySelector('#leaveAccount').previousElementSibling.click();document.querySelectorAll('dialog input').forEach(e=>e.value='fixture-change');document.querySelector('dialog form').requestSubmit()");
+      await until(()=>tab.evaluate('window.changed'),'password changed');
+    });
     await scenario('mobile suggestions, complementary items and seven-day report',async contextId=>{
       const tab=await page(contextId);
       await tab.send('Emulation.setDeviceMetricsOverride',{width:360,height:800,deviceScaleFactor:2,mobile:true});

@@ -34,6 +34,7 @@ async function run(){
       ${sql('migrations/20261220_store.sql')}
       ${sql('migrations/20261222_client_services.sql')}
       ${sql('migrations/20261223_members.sql')}
+      ${sql('migrations/20261224_operations.sql')}
       update hdv_internal.snapshots set payload=jsonb_build_object('products',jsonb_build_array(100000));
     `);
     const item={id:'A',n:'Tee',p:100000,z:'M',q:1};
@@ -95,6 +96,13 @@ async function run(){
     await b.query("reset role;set role authenticated");
     const login=uid=>b.query("select set_config('request.jwt.claim.sub',$1,false)",[uid]);
     await login(customer);
+    const events=(await b.query('select * from purchase_steps() where order_no=$1',[delivery[1].no])).rows;
+    assert.deepEqual(events.map(x=>x.phase),['selesai','dikirim','diproses','lunas','menunggu']);
+    assert.ok(Math.abs(events[0].deadline-events[0].at_time-7*86400000)<2000);
+    await assert.rejects(b.query("select catalog_batch('[{}]')"));
+    await a.query("update shop_events set deadline=now()-interval '1 hour' where phase='selesai'");
+    await assert.rejects(b.query("select open_case($1,'retur','Ganti')",[delivery[1].no]),/Batas pengajuan/);
+    await a.query("update shop_events set deadline=now()+interval '1 hour' where phase='selesai'");
     await b.query("select open_case($1,'ulasan','Bagus','A',5,null)",[delivery[1].no]);
     await b.query("select open_case($1,'tukar','Ukuran M')",[delivery[1].no]);
     assert.equal((await b.query("select product_reviews('A') as reviews")).rows[0].reviews.length,0);
@@ -114,6 +122,16 @@ async function run(){
     const owner=randomUUID();
     await a.query("insert into auth.users values($1,'halo@heritiersduvide.id',now())",[owner]);
     await login(owner);
+    await b.query("insert into customer_notes values('example@example.invalid','fixture')");
+    const original=(await a.query("select id,revision,n,p from products where id='A'")).rows[0];
+    const batch=rows=>b.query('select catalog_batch($1)',[JSON.stringify(rows)]);
+    await batch([{...original,color:'Hitam'},{n:'Draft',p:90000}]);
+    assert.equal((await a.query("select hidden from products where n='Draft'")).rows[0].hidden,true);
+    await assert.rejects(batch([{n:'Rollback',p:4000},original]),/berubah/);
+    assert.equal((await a.query("select * from products where n='Rollback'")).rowCount,0);
+    assert.ok((await b.query("select * from shop_events where before_stock is distinct from after_stock")).rowCount>0);
+    console.log('PASS order timeline, returns, activity, atomic CSV');
+
     assert.equal((await b.query('select * from pending_rewards()')).rowCount,1);
     await b.query("update reward_claims set state='ditolak'");
     const oid=(await a.query('select id from orders where no=$1',[delivery[1].no])).rows[0].id;
@@ -123,7 +141,7 @@ async function run(){
     await assert.rejects(b.query("select note_refund($1,'TEST-123')",[oid]));
     await a.query('select hdv_internal.capture_store()');
     assert.equal((await a.query('select count(*) n from hdv_internal.snapshots')).rows[0].n,'1');
-    for(const table of ['orders','products','refund_records','reward_claims','wish_items','store_cases']){
+    for(const table of ['orders','products','refund_records','reward_claims','wish_items','store_cases','shop_events','shop_profile','customer_notes']){
       await a.query(`create temporary table restored_${table} as select r.* from hdv_internal.snapshots s cross join lateral jsonb_populate_recordset(null::public.${table},coalesce(nullif(s.payload->'${table}','null'::jsonb),'[]'::jsonb)) r`);
       const diff=await a.query(`(select to_jsonb(t) from restored_${table} t except all select to_jsonb(t) from ${table} t) union all (select to_jsonb(t) from ${table} t except all select to_jsonb(t) from restored_${table} t)`);
       assert.equal(diff.rowCount,0,table);
