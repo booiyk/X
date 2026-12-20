@@ -2104,7 +2104,7 @@
         content: '02    /    Koleksi';
       }
       .folio {
-        padding: 7vw 5vw;
+        padding: clamp(28px, 4vw, 64px) 5vw;
         background: #fff;
         color: #111;
       }
@@ -2118,25 +2118,29 @@
         margin: 0 0 28px;
       }
       .folio .rail {
-        margin-top: 14px;
+        margin-top: 4px;
         display: flex;
-        gap: 2vw;
+        gap: clamp(10px, 1.4vw, 22px);
         overflow: auto;
         scroll-snap-type: x mandatory;
-        padding-bottom: 22px;
+        padding-bottom: 12px;
       }
       /* Layar sentuh: geser dengan jari, tanpa garis scrollbar. */
       @media (hover: none) {
         .folio .rail {
           scrollbar-width: none;
+          padding-bottom: 0;
         }
         .folio .rail::-webkit-scrollbar {
           display: none;
         }
       }
       .rail .tile {
-        min-width: clamp(210px, 29vw, 490px);
+        min-width: clamp(260px, 38vw, 620px);
         scroll-snap-align: start;
+      }
+      .folio .pimg {
+        margin-bottom: 8px;
       }
       .tile {
         position: relative;
@@ -2256,7 +2260,10 @@
           padding-bottom: 90px;
         }
         .folio {
-          padding: 48px 16px;
+          padding: 24px 16px 28px;
+        }
+        .rail .tile {
+          min-width: 72vw;
         }
         #home .pane span {
           font-size: 56px;
