@@ -148,6 +148,18 @@
       body.light header:has(.hn-drop:not(.dismissed):focus-within) {
         background: #fff;
       }
+      /* Beranda: setelah hero lewat, header jadi solid supaya tetap terbaca di bagian terang. */
+      body.solid header {
+        background: #fff;
+        color: #111;
+        box-shadow: 0 1px 0 rgba(0, 0, 0, 0.08);
+      }
+      body.solid header:has(.hn-drop:not(.dismissed):hover),
+      body.solid header:has(.hn-drop:not(.dismissed):focus-within) {
+        background: #000;
+        color: #fff;
+        box-shadow: none;
+      }
 
       .burger {
         display: none;
@@ -191,15 +203,12 @@
         justify-self: start;
         text-align: left;
         font:
-          500 24px/0.95 'Times New Roman',
+          500 24px/1 'Times New Roman',
           Times,
           serif;
         letter-spacing: 0.01em;
         text-transform: none;
         white-space: nowrap;
-      }
-      .logo span {
-        display: block;
       }
 
       /* Menu Tengah Desktop (Rata Tengah) */
@@ -709,12 +718,13 @@
       }
       .pd .d {
         font:
-          400 13px/1.55 'Helvetica Neue',
+          400 14px/1.65 'Helvetica Neue',
           Arial,
           sans-serif;
-        text-align: justify;
+        text-align: left;
         letter-spacing: 0;
-        text-transform: uppercase;
+        text-transform: none;
+        max-width: 42ch;
       }
       .pd .m svg {
         width: 100%;
@@ -725,6 +735,14 @@
         flex-direction: column;
         align-items: center;
         gap: 22px;
+      }
+      .pd .r .btn-d {
+        width: 100%;
+        max-width: 420px;
+        padding: 16px 14px;
+        font-size: clamp(14px, 1.1vw, 16px);
+        letter-spacing: 0.04em;
+        white-space: nowrap;
       }
       .sz {
         display: flex;
@@ -2693,9 +2711,7 @@
         <span></span>
         <span></span>
       </button>
-      <a class="logo" href="#/" aria-label="Héritiers du Vide"
-        ><span>Héritiers du</span><span>Vide</span></a
-      >
+      <a class="logo" href="#/">Héritiers du Vide</a>
 
       <nav class="head-nav">
         <div class="hn-drop" tabindex="0">
@@ -6927,6 +6943,15 @@
 
         /* ===== router + transisi ===== */
         let routeToken = 0;
+        function solidHeader() {
+          const home = !document.body.classList.contains('light');
+          const hero = document.querySelector('#home .duo');
+          const edge = hero ? hero.offsetTop + hero.offsetHeight : window.innerHeight || 0;
+          document.body.classList.toggle('solid', home && (window.scrollY || 0) > edge - 64);
+        }
+        addEventListener('scroll', solidHeader, { passive: true });
+        addEventListener('resize', solidHeader, { passive: true });
+
         function route(keep) {
           if (!keep && $('#detailPanel')?.open) $('#detailPanel').close();
           const token = ++routeToken;
@@ -6987,6 +7012,7 @@
             const enteringCheckout = page === 'checkout' && $('#checkout').hidden;
             ids.forEach((x) => ($('#' + x).hidden = x !== page));
             document.body.classList.toggle('light', page !== 'home');
+            solidHeader();
             const el = $('#' + page);
             el.classList.remove('out');
             if (paused)
