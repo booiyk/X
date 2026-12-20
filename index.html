@@ -2866,6 +2866,117 @@
           justify-content: center;
         }
       }
+      /* ===== checkout: susunan formulir ===== */
+      .cr-tg {
+        display: none;
+      }
+      .ci input,
+      .ci select {
+        border-radius: 10px;
+      }
+      .chead {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        margin: 26px 0 14px;
+      }
+      .chead h3 {
+        margin: 0;
+      }
+      .chead a,
+      .cpol a {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      .ci .chk input {
+        appearance: none;
+        -webkit-appearance: none;
+        width: 20px;
+        height: 20px;
+        border: 1px solid #d9d9d9;
+        border-radius: 5px;
+        background: #fff;
+        cursor: pointer;
+        padding: 0;
+        flex-shrink: 0;
+      }
+      .ci .chk input:checked {
+        background: #111;
+        border-color: #111;
+        box-shadow: inset 0 0 0 4px #fff;
+      }
+      .fl {
+        position: relative;
+        display: block;
+      }
+      .fl span {
+        position: absolute;
+        left: 15px;
+        top: 7px;
+        font-size: 12px;
+        color: #707070;
+        pointer-events: none;
+      }
+      .fl select {
+        padding-top: 16px;
+      }
+      .cbtn {
+        border-radius: 10px;
+      }
+      .cpol {
+        margin-top: 28px;
+      }
+      @media (max-width: 860px) {
+        #checkout .cr {
+          order: -1;
+          padding: 0;
+          border-top: 0;
+          border-bottom: 1px solid #e5e5e5;
+        }
+        .cr-tg {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          width: 100%;
+          padding: 18px 16px;
+          font-size: 15px;
+        }
+        .cr-tg span {
+          display: inline-flex;
+          align-items: center;
+          gap: 12px;
+          padding-right: 4px;
+        }
+        .cr-tg span::after {
+          content: '';
+          width: 7px;
+          height: 7px;
+          margin-top: -4px;
+          border-right: 1.5px solid currentColor;
+          border-bottom: 1.5px solid currentColor;
+          transform: rotate(45deg);
+          transition: transform 0.2s;
+        }
+        .cr.open .cr-tg span::after {
+          transform: rotate(-135deg);
+          margin-top: 4px;
+        }
+        .cr-tg b {
+          font-size: 18px;
+          font-weight: 600;
+        }
+        .cr .ci2 {
+          display: none;
+          padding: 4px 16px 20px;
+        }
+        .cr.open .ci2 {
+          display: block;
+        }
+        .cfoot .cbtn {
+          width: 100%;
+          height: 52px;
+        }
+      }
     </style>
   </head>
   <body>
@@ -6579,6 +6690,11 @@
   <p role="status" data-locality-note></p>`;
         }
         const PROV = Object.keys(REGION_CITIES).sort((a, b) => a.localeCompare(b, 'id'));
+        let coSumOpen = false;
+        function coTotal() {
+          if (pendingOrder) return pendingOrder.order.total;
+          return subtotal() + (step >= 2 ? ship || 0 : 0) - (step >= 2 ? info.discount || 0 : 0);
+        }
         function sumHTML() {
           if (step === 4) return '';
           if (pendingOrder) {
@@ -6625,19 +6741,19 @@
           const top = `${head}<nav class="bc">${bc}</nav>`;
           if (step === 1)
             return `${top}${resumePayment()}<p class="ex">${gateway?.enabled ? 'Pembayaran melalui Midtrans atau konfirmasi manual.' : 'Pesanan dicatat dulu — pembayaran dikonfirmasi manual. Stok ditahan 12 jam setelah pesanan dibuat. Belum ada pembayaran online.'}</p>
-  <form id="f1" method="post"><h3>Kontak</h3><p class="note">Draf checkout tersimpan di browser ini hingga 24 jam sejak perubahan terakhir. <button type="button" class="btn-l" id="clearCheckoutDraft">Hapus draf</button></p><input type="email" name="email" placeholder="Surel" required value="${esc(info.email || '')}"><label class="chk"><input type="checkbox" name="news"${info.news ? ' checked' : ''}> Kirimi saya berita dan penawaran</label>
-  <h3>Alamat pengiriman</h3>${savedList('hdv_address').length ? '<button type="button" id="addressUse">Gunakan alamat tersimpan</button> · <button type="button" id="addressDelete">Hapus alamat</button>' : ''}<select name="country" aria-label="Negara"><option${!info.country || info.country === 'Indonesia' ? ' selected' : ''}>Indonesia</option><option${info.country === 'Singapura' ? ' selected' : ''}>Singapura</option><option${info.country === 'Malaysia' ? ' selected' : ''}>Malaysia</option></select>
+  <form id="f1" method="post"><div class="chead"><h3>Kontak</h3><a href="#/akun">Masuk</a></div><p class="note">Draf checkout tersimpan di browser ini hingga 24 jam sejak perubahan terakhir. <button type="button" class="btn-l" id="clearCheckoutDraft">Hapus draf</button></p><input type="email" name="email" placeholder="Surel" required value="${esc(info.email || '')}"><label class="chk"><input type="checkbox" name="news"${info.news ? ' checked' : ''}> Kirimi saya berita dan penawaran</label>
+  <h3>Alamat pengiriman</h3>${savedList('hdv_address').length ? '<button type="button" id="addressUse">Gunakan alamat tersimpan</button> · <button type="button" id="addressDelete">Hapus alamat</button>' : ''}<label class="fl"><span>Negara</span><select name="country" aria-label="Negara"><option${!info.country || info.country === 'Indonesia' ? ' selected' : ''}>Indonesia</option><option${info.country === 'Singapura' ? ' selected' : ''}>Singapura</option><option${info.country === 'Malaysia' ? ' selected' : ''}>Malaysia</option></select></label>
   <input name="fullName" placeholder="Nama lengkap" aria-label="Nama lengkap" autocomplete="name" required maxlength="120" pattern=".*\\S.*" value="${esc([info.fn, info.ln].filter(Boolean).join(' '))}">
   <input name="address" placeholder="Alamat" required value="${esc(info.address || '')}"><input name="apt" placeholder="Apartemen, unit, dll. (opsional)" value="${esc(info.apt || '')}">
   ${regionFields(info)}<input name="zip" placeholder="Kode pos" required pattern="[0-9]{${zipDigits}}" inputmode="numeric" title="Kode pos ${zipDigits} digit angka" value="${esc(info.zip || '')}">
   <label class="chk"><input type="checkbox" name="alerts"${info.alerts ? ' checked' : ''}> Saya bersedia menerima pembaruan pesanan melalui WhatsApp dan email.</label>
   <input name="voucher"  placeholder="Kode voucher (opsional)" value="${esc(info.voucher || '')}">
-  ${payErr ? `<p role="alert">${esc(payErr)}</p>` : ''}<input name="phone" type="tel"  placeholder="Telepon" required value="${esc(info.phone || '')}"><button type="button" id="addressSave">Simpan alamat di perangkat ini</button><div class="cfoot"><button class="cbtn">Lanjut ke pengiriman</button></div></form>`;
+  ${payErr ? `<p role="alert">${esc(payErr)}</p>` : ''}<input name="phone" type="tel"  placeholder="Telepon" required value="${esc(info.phone || '')}"><button type="button" id="addressSave">Simpan alamat di perangkat ini</button><div class="cfoot"><button class="cbtn">Lanjut ke pengiriman</button></div></form><p class="cpol"><a href="#/legal">Kebijakan pengembalian</a></p>`;
           const rows = `<div class="box"><div><span>Kontak</span><span>${esc(info.email || '')}</span></div><div><span>Kirim ke</span><span>${adr}</span></div></div>`;
           if (step === 2 && !SH.length)
             return `${top}${rows}<p role="alert">Tarif untuk tujuan ini belum tersedia. Periksa alamat atau hubungi toko.</p><button class="btn-l" data-s="1">Ubah alamat</button>`;
           if (step === 2)
-            return `${top}${rows}<form method="post" id="f2"><h3>Metode pengiriman</h3>${eta()}${SH.map(([l, c]) => `<label class="opt"><input type="radio" name="ship" value="${c}" ${c === ship ? 'checked' : ''}><span>${l}</span><span>${R(c)}</span></label>`).join('')}<div class="cfoot"><button class="cbtn">Lanjut ke pembayaran</button></div></form>`;
+            return `${top}${rows}<form method="post" id="f2"><h3>Metode pengiriman</h3>${eta()}${SH.map(([l, c]) => `<label class="opt"><input type="radio" name="ship" value="${c}" ${c === ship ? 'checked' : ''}><span>${l}</span><span>${R(c)}</span></label>`).join('')}<div class="cfoot"><button class="cbtn">Lanjut ke pembayaran</button></div></form><p class="cpol"><a href="#/legal">Kebijakan pengembalian</a></p>`;
           return `${top}${rows}${payErr ? `<p class="flash" role="alert">${esc(payErr)}</p>` : ''}${pendingOrder ? '<p class="note">Konfirmasi ulang untuk memeriksa pesanan yang sama. Rincian pesanan dipertahankan sampai hasilnya diketahui.</p>' : ''}<form method="post" id="f3"><h3>Pembayaran</h3><p>Reservasi stok berlaku 12 jam.${gateway?.enabled ? ' Setelah tautan Midtrans dibuat, ikuti batas waktu Midtrans.' : ''}</p><p class="note" style="margin:0 0 14px">Pilihan manual hanya permintaan metode pembayaran. Toko akan mengonfirmasi ketersediaan dan instruksinya. ${gateway?.enabled ? 'Midtrans: lanjutkan pembayaran setelah pesanan dibuat.' + (gateway.sandbox ? ' MODE UJI — jangan gunakan uang sungguhan.' : '') : ''}</p>${(gateway?.enabled || (info.pay === 'Midtrans' && pendingOrder) ? ['Midtrans', ...PAY] : PAY).map((l, k) => `<label class="opt"><input type="radio" name="pay" value="${esc(l)}"${placingOrder || pendingOrder ? ' disabled' : ''} ${info.pay === l || (!info.pay && k === 0) ? 'checked' : ''}><span>${l === 'Midtrans' ? 'Midtrans · online' : 'Manual · ' + l}</span></label>`).join('')}<div class="cfoot"><button class="cbtn"${placingOrder ? ' disabled' : ''}>${placingOrder ? 'Memproses…' : pendingOrder ? 'Konfirmasi ulang pesanan' : 'Buat pesanan'}</button></div></form>`;
         }
         function renderCo(skipFormRead = false) {
@@ -6681,7 +6797,7 @@
           const hideR = step === 4 || (!cart.length && !pendingOrder);
           $('#checkout').classList.toggle('co-ok', hideR);
           $('#checkout').innerHTML =
-            `<div class="cl"><div class="ci" id="cleft">${leftHTML()}</div></div>${hideR ? '' : `<div class="cr"><div class="ci2" id="cright">${sumHTML()}</div></div>`}`;
+            `<div class="cl"><div class="ci" id="cleft">${leftHTML()}</div></div>${hideR ? '' : `<div class="cr${coSumOpen ? ' open' : ''}"><button type="button" class="cr-tg" aria-expanded="${coSumOpen}" aria-controls="cright"><span>Ringkasan pesanan</span><b>${R(coTotal())}</b></button><div class="ci2" id="cright">${sumHTML()}</div></div>`}`;
           if (stepChanged && !RM.matches) {
             const el = $('#cleft');
             if (el)
@@ -7062,6 +7178,13 @@
           }
         });
         $('#checkout').addEventListener('click', (e) => {
+          const tg = e.target.closest('.cr-tg');
+          if (tg) {
+            coSumOpen = !coSumOpen;
+            tg.parentElement.classList.toggle('open', coSumOpen);
+            tg.setAttribute('aria-expanded', String(coSumOpen));
+            return;
+          }
           if (placingOrder || pendingOrder) return;
           const pay = e.target.closest('[data-payment]');
           if (pay) {
