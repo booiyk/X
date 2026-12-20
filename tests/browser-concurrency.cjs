@@ -631,41 +631,46 @@ async function main() {
         assert.equal(await tab.app("weekChart(new Map()).split('week').length-1"), 7);
       },
     );
-    await scenario('quick view, size guidance, history and print preview', async (contextId) => {
-      const tab = await page(contextId);
-      await tab.app("location.hash='#/pria/rtw';route(true)");
-      await until(
-        () => tab.evaluate('!!document.querySelector("#shop [data-peek]")'),
-        'quick view ready',
-      );
-      await tab.evaluate('document.querySelector("#shop [data-peek]").click()');
-      assert.equal(await tab.evaluate("document.querySelector('dialog').open"), true);
-      await tab.evaluate("document.querySelector('dialog .dismiss').click()");
-      await tab.app(
-        "ITEMS.find(i=>i.id==='live').z=['S','M'];ITEMS.find(i=>i.id==='live').measurements='S=90,M=100';location.hash='#/p/live';route(true)",
-      );
-      await until(
-        () => tab.evaluate('!!document.querySelector("#bodySize")'),
-        'size guide visible',
-      );
-      await tab.evaluate(
-        "document.querySelector('#bodySize').value='95';document.querySelector('#bodySize').dispatchEvent(new Event('input'))",
-      );
-      assert.equal(
-        await tab.evaluate("document.querySelector('#yourSize').textContent"),
-        'Rekomendasi ukuran M',
-      );
-      assert.equal(await tab.app("savedList('hdv_seen')[0]"), 'live');
-      await tab.app(
-        "invoice({no:'X-DEMO',total:125000,ts:1,status:'menunggu',ship:25000,items:[{n:'Tee',p:100000,z:'M',q:1}]})",
-      );
-      assert.equal(
+    await scenario(
+      'catalogue without quick view, size guidance, history and print preview',
+      async (contextId) => {
+        const tab = await page(contextId);
+        await tab.app("location.hash='#/pria/rtw';route(true)");
+        await until(
+          () => tab.evaluate('!!document.querySelector("#shop .tile")'),
+          'catalogue ready',
+        );
+        assert.equal(
+          await tab.evaluate('document.querySelectorAll("[data-peek], .peek").length'),
+          0,
+          'catalogue tiles offer no quick view',
+        );
+        await tab.app(
+          "ITEMS.find(i=>i.id==='live').z=['S','M'];ITEMS.find(i=>i.id==='live').measurements='S=90,M=100';location.hash='#/p/live';route(true)",
+        );
+        await until(
+          () => tab.evaluate('!!document.querySelector("#bodySize")'),
+          'size guide visible',
+        );
         await tab.evaluate(
-          "document.querySelector('#invoiceRows').textContent.includes('125.000')",
-        ),
-        true,
-      );
-    });
+          "document.querySelector('#bodySize').value='95';document.querySelector('#bodySize').dispatchEvent(new Event('input'))",
+        );
+        assert.equal(
+          await tab.evaluate("document.querySelector('#yourSize').textContent"),
+          'Rekomendasi ukuran M',
+        );
+        assert.equal(await tab.app("savedList('hdv_seen')[0]"), 'live');
+        await tab.app(
+          "invoice({no:'X-DEMO',total:125000,ts:1,status:'menunggu',ship:25000,items:[{n:'Tee',p:100000,z:'M',q:1}]})",
+        );
+        assert.equal(
+          await tab.evaluate(
+            "document.querySelector('#invoiceRows').textContent.includes('125.000')",
+          ),
+          true,
+        );
+      },
+    );
     await scenario(
       'desktop dropdown closes after selection and reopens with mouse or keyboard',
       async (contextId) => {
