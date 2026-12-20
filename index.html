@@ -580,7 +580,7 @@
       #kr,
       #admin,
       #legal {
-        padding: 96px 22px 64px;
+        padding: 96px 40px 64px;
         min-height: 100vh;
       }
       .title {
@@ -600,8 +600,8 @@
         display: inline-block;
         background: #111;
         color: #fff;
-        padding: 14px 18px;
-        font-size: 20px;
+        padding: 10px 16px;
+        font-size: 13px;
         text-align: center;
         transition:
           opacity 0.2s,
@@ -707,7 +707,7 @@
       }
       .pd h1 {
         font-size: clamp(28px, 3.4vw, 46px);
-        text-align: center;
+        text-align: left;
         margin-bottom: 24px;
         line-height: 1.05;
       }
@@ -734,8 +734,8 @@
       .pd .r .btn-d {
         width: 100%;
         max-width: 420px;
-        padding: 16px 14px;
-        font-size: clamp(14px, 1.1vw, 16px);
+        padding: 10px 14px;
+        font-size: 13px;
         letter-spacing: 0.04em;
         white-space: nowrap;
       }
@@ -768,7 +768,7 @@
       /* ===== carousel produk & terkait ===== */
       .car {
         overflow: hidden;
-        margin: 0 -22px;
+        margin: 0 -40px;
         -webkit-mask-image: linear-gradient(
           90deg,
           transparent,
@@ -833,7 +833,7 @@
         font-size: 16px;
       }
       footer {
-        padding: 8px 22px;
+        padding: 8px 40px;
         display: flex;
         gap: 4px 14px;
         flex-wrap: wrap;
@@ -1091,7 +1091,7 @@
       .cr {
         background: #f5f5f5;
         border-left: 1px solid #e5e5e5;
-        padding: 24px 20px 60px 56px;
+        padding: 48px 20px 60px 56px;
       }
       .ci2 {
         max-width: 480px;
@@ -1177,15 +1177,24 @@
         display: grid;
         grid-auto-flow: column;
         grid-auto-columns: 1fr;
-        gap: 12px;
+        gap: 0 12px;
+      }
+      .ci .note {
+        margin-bottom: 12px;
+      }
+      #clearCheckoutDraft {
+        margin-left: 4px;
+        padding: 3px 10px;
+        font-size: 14px;
       }
       .chk {
         display: flex;
         gap: 10px;
         align-items: center;
-        margin: -2px 0 6px;
+        margin: -2px 0 12px;
       }
       .chk input {
+        flex-shrink: 0;
         width: 18px;
         height: 18px;
         margin: 0;
@@ -1194,9 +1203,9 @@
         background: #111;
         color: #fff;
         border-radius: 6px;
-        height: 60px;
-        padding: 0 28px;
-        font-size: 17px;
+        height: 44px;
+        padding: 0 20px;
+        font-size: 14px;
         font-weight: 600;
       }
       .cbtn:disabled {
@@ -1322,8 +1331,8 @@
       }
       .btn-l {
         border: 1px solid #111;
-        padding: 13px 16px;
-        font-size: 20px;
+        padding: 9px 15px;
+        font-size: 13px;
       }
       .ar2 {
         display: grid;
@@ -1818,8 +1827,12 @@
           font-size: 26px;
         }
         .btn-d {
-          font-size: 17px;
-          padding: 11px 14px;
+          font-size: 13px;
+          padding: 9px 12px;
+        }
+        .btn-l {
+          font-size: 13px;
+          padding: 8px 11px;
         }
         .filters {
           margin: -12px 0 20px;
@@ -1857,6 +1870,7 @@
         }
         .pd .r .btn-d {
           width: 100%;
+          max-width: none;
         }
         .sz {
           justify-content: flex-start;
@@ -1864,6 +1878,9 @@
         .rh {
           margin: 56px 0 18px;
           font-size: 28px;
+        }
+        .car {
+          margin: 0 -16px;
         }
         .track {
           gap: 16px;
@@ -2041,7 +2058,23 @@
         font: 16px Arial;
       }
       .ledger button {
-        margin: 6px 0;
+        margin: 6px 8px 6px 0;
+      }
+      .ledger > h2:first-child {
+        margin-top: 0;
+      }
+      .studio > .btn-l {
+        margin-top: 4px;
+      }
+      .studio > .btn-l + p {
+        margin: 8px 0 16px;
+      }
+      #fb {
+        display: inline-flex;
+        align-items: center;
+        height: 38px;
+        padding-top: 0;
+        padding-bottom: 0;
       }
       .ink {
         height: 7px;
@@ -2051,7 +2084,7 @@
       .save-look {
         margin-top: 16px;
         border-bottom: 1px solid;
-        font-size: 18px;
+        font-size: 13px;
         padding: 5px 0;
       }
       @media (prefers-reduced-motion: no-preference) {
@@ -2682,6 +2715,155 @@
       @media (prefers-reduced-motion: no-preference) {
         .zoomable img {
           animation: pgIn 0.22s ease-out both;
+        }
+      }
+      /* ===== susunan halaman: header, menu layar penuh, katalog, produk, footer ===== */
+      footer {
+        justify-content: center;
+        text-align: center;
+        padding-top: 40px;
+        padding-bottom: 32px;
+      }
+      footer > span:not([data-contact]) {
+        flex-basis: 100%;
+        order: 2;
+      }
+      footer > span:not([data-contact]):first-of-type {
+        margin-top: 18px;
+      }
+      @media (max-width: 860px) {
+        header {
+          grid-template-columns: 1fr auto auto;
+          gap: 16px;
+        }
+        .logo {
+          grid-column: 1;
+          grid-row: 1;
+          justify-self: start;
+          text-align: left;
+        }
+        .hright {
+          grid-column: 2;
+          grid-row: 1;
+        }
+        .burger {
+          grid-column: 3;
+          grid-row: 1;
+          justify-self: end;
+          align-items: flex-end;
+        }
+        .navpanel {
+          width: 100%;
+          box-shadow: none;
+          display: flex;
+          flex-direction: column;
+          padding-left: 16px;
+          padding-right: 16px;
+        }
+        .nptop {
+          border-bottom: 0;
+          margin-bottom: 0;
+          padding-bottom: 0;
+        }
+        .npnav {
+          flex: 1;
+          display: flex;
+          flex-direction: column;
+          justify-content: center;
+          align-items: center;
+          text-align: center;
+          padding: 24px 0 56px;
+        }
+        .npnav details {
+          border-bottom: 0;
+          transform: none;
+          width: 100%;
+        }
+        .npnav summary {
+          justify-content: center;
+          padding: 4px 0;
+          font: 700 24px/1.2 Arial;
+        }
+        .npnav summary::after {
+          display: none;
+        }
+        .npnav > a {
+          border-bottom: 0;
+          padding: 4px 0;
+          font: 700 24px/1.2 Arial;
+        }
+        .npnav > a:first-of-type {
+          margin-top: 40px;
+        }
+        .npnav:has(details[open]) > details:not([open]),
+        .npnav:has(details[open]) > a {
+          display: none;
+        }
+        .npnav details[open] > summary {
+          font-size: 0;
+          padding: 0 0 28px;
+        }
+        .npnav details[open] > summary::before {
+          content: '←';
+          font: 400 22px/1 Arial;
+        }
+        .npnav details a,
+        .npnav details a:hover,
+        .npnav details a[aria-current='page'] {
+          border-left: 0;
+          margin: 0;
+          padding: 4px 0;
+          font: 700 24px/1.2 Arial;
+          color: var(--fg);
+        }
+        .npnav details a[aria-current='page'] {
+          text-decoration: underline;
+          text-underline-offset: 4px;
+        }
+        #shop .title {
+          margin-top: 48px;
+        }
+        #sq {
+          max-width: none !important;
+          margin-left: 0 !important;
+        }
+        #fb {
+          position: fixed;
+          left: 50%;
+          bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+          z-index: 15;
+          height: 40px;
+          transform: translateX(-50%);
+        }
+        .pd .l {
+          display: contents;
+        }
+        .pd .l small {
+          order: 1;
+        }
+        .pd h1 {
+          order: 2;
+          margin-bottom: 8px;
+        }
+        .pd .m {
+          order: 3;
+        }
+        .pd .r {
+          order: 4;
+          align-items: center;
+          margin-top: 12px;
+        }
+        .pd .l p {
+          order: 5;
+        }
+        .pd .l p:not(.d) {
+          margin-top: 28px;
+        }
+        .pd .r .btn-d {
+          width: auto;
+        }
+        .sz {
+          justify-content: center;
         }
       }
     </style>
@@ -3341,6 +3523,7 @@
           scrim = $('#scrim');
         function openNav() {
           closeCart();
+          navpanel.querySelectorAll('details[open]').forEach((d) => (d.open = false));
           navpanel.classList.add('on');
           navpanel.setAttribute('aria-hidden', 'false');
           scrim.classList.add('on');
@@ -4241,7 +4424,7 @@
             ['hi', 'Harga tertinggi'],
           ];
           $('#shop').innerHTML =
-            `<div class="title"><h1>${location.hash.startsWith('#/koleksi/') ? esc(safeDec(location.hash.slice(10))) : (curG === 'pria' ? 'Pria' : 'Wanita') + ' › ' + CATS.find((x) => x[0] === curC)[1]}</h1><input autocomplete="off" id="sq"  type="search" placeholder="Cari produk…" value="${esc(q)}" aria-label="Cari produk" style="flex:1 1 180px;min-width:0;max-width:320px;margin-left:auto;height:53px;border:1px solid var(--line);border-radius:4px;padding:0 10px;background:var(--bg);color:var(--fg);font:400 15px Arial,sans-serif;text-transform:none;letter-spacing:0"><button class="btn-d" id="fb" aria-expanded="${fopen}">Filter</button></div>
+            `<div class="title"><h1>${location.hash.startsWith('#/koleksi/') ? esc(safeDec(location.hash.slice(10))) : (curG === 'pria' ? 'Pria' : 'Wanita') + ' › ' + CATS.find((x) => x[0] === curC)[1]}</h1><input autocomplete="off" id="sq"  type="search" placeholder="Cari produk…" value="${esc(q)}" aria-label="Cari produk" style="flex:1 1 180px;min-width:0;max-width:320px;margin-left:auto;height:38px;border:1px solid var(--line);border-radius:4px;padding:0 10px;background:var(--bg);color:var(--fg);font:400 15px Arial,sans-serif;text-transform:none;letter-spacing:0"><button class="btn-d" id="fb" aria-expanded="${fopen}">Filter</button></div>
   ${
     q.trim()
       ? `<nav id="matches" aria-label="Saran seluruh toko">${
@@ -4283,6 +4466,7 @@
           if (e.target.closest('#fb')) {
             fopen = !fopen;
             renderShop();
+            if (fopen) scrollTo(0, 0);
           }
           const s = e.target.closest('[data-sort]');
           if (s) {
