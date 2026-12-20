@@ -498,13 +498,6 @@
         position: relative;
         font-size: 22px;
       }
-      .pane i {
-        font-style: normal;
-        transition: transform 0.3s;
-      }
-      .pane:hover i {
-        transform: translateX(6px);
-      }
       .vidsec {
         position: relative;
         height: 100svh;
@@ -2110,15 +2103,6 @@
       #home .pane:nth-child(2) span:before {
         content: '02    /    Koleksi';
       }
-      #home .pane i {
-        border: 1px solid #ffffff98;
-        border-radius: 100%;
-        width: 48px;
-        height: 48px;
-        display: grid;
-        place-items: center;
-        font: 24px Arial;
-      }
       .folio {
         padding: 7vw 5vw;
         background: #fff;
@@ -2162,17 +2146,6 @@
         background: #fff;
         aspect-ratio: 4/5;
         overflow: hidden;
-      }
-      .peek {
-        position: absolute;
-        right: 9px;
-        top: 9px;
-        background: #fff;
-        color: #171717;
-        padding: 10px 13px;
-        border-radius: 30px;
-        font: 12px Arial;
-        box-shadow: 0 1px 8px #0001;
       }
       .filters {
         flex-wrap: wrap;
@@ -2412,12 +2385,8 @@
           gap: 22px 7px;
         }
         .cols3 .pcard b,
-        .cols3 .pcard small,
-        .cols3 .peek {
+        .cols3 .pcard small {
           font-size: 11px;
-        }
-        .cols3 .peek {
-          padding: 7px 3px;
         }
       }
       .layoutSwitch {
@@ -2826,9 +2795,8 @@
             decoding="async"
             class="ph"
             style="--o: 70% 30%"
-            alt=""
-          /><span></span><i>→</i></a
-        >
+            alt="" /><span></span
+        ></a>
         <a class="pane" href="#/wanita" aria-label="Koleksi Wanita"
           ><img
             id="hW"
@@ -2836,9 +2804,8 @@
             decoding="async"
             class="ph"
             style="--o: 40% 40%"
-            alt=""
-          /><span></span><i>→</i></a
-        >
+            alt="" /><span></span
+        ></a>
       </div>
       <section id="edition" class="folio" hidden></section>
       <section class="vidsec rv" aria-label="Video koleksi">
@@ -3583,7 +3550,7 @@
           return el;
         }
         function tile(i, k) {
-          return `<div class="tile">${card(i, k)}${i.coming || SZ(i).every((z, n) => sold(i, n)) ? `<span class="tag">${i.coming ? 'Segera hadir' : 'Habis'}</span>` : ''}<button class="peek" data-peek="${esc(i.id)}" aria-label="Lihat cepat ${esc(i.n)}">Lihat cepat</button></div>`;
+          return `<div class="tile">${card(i, k)}${i.coming || SZ(i).every((z, n) => sold(i, n)) ? `<span class="tag">${i.coming ? 'Segera hadir' : 'Habis'}</span>` : ''}</div>`;
         }
         function lookbook() {
           const box = $('#edition');
@@ -3594,12 +3561,6 @@
           box.innerHTML = `<small>Héritiers du Vide &nbsp; / &nbsp; Lookbook</small>
  ${collections.map((c) => `<a class="btn-l" href="#/koleksi/${encodeURIComponent(c)}">${esc(c)} ↗</a>`).join('')}
  <div class="rail">${items.slice(0, 12).map(tile).join('')}</div>`;
-        }
-        function showQuick(i) {
-          if (!i) return;
-          const sizes = SZ(i).filter((_, k) => !sold(i, k));
-          modal(`${pic(i)}<h2>${esc(i.n)} · ${R(i.p)}</h2><p>${esc(i.color || '')} ${esc(sizes.join(' · ') || (i.coming ? 'Segera hadir' : 'Stok habis'))}</p>
- <p>${esc(i.d || '')}</p><a class="btn-d" href="#/p/${encodeURIComponent(i.id)}">Lihat detail →</a>`);
         }
         function measurements(i) {
           const rules = String(i.measurements || '')
@@ -3929,7 +3890,6 @@
             t.textContent = (enable ? 'Matikan' : 'Aktifkan') + ' statistik kunjungan';
             if (enable) registerView();
           }
-          if (d.peek) showQuick(PM(d.peek));
           if (d.invoice) {
             const o = (t.closest('#admin') ? ORDERS : purchases).find((o) => o.no === d.invoice);
             if (o) invoice(o);
