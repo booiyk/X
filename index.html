@@ -2132,6 +2132,7 @@
         margin: 0 0 28px;
       }
       .folio .rail {
+        margin-top: 14px;
         display: flex;
         gap: 2vw;
         overflow: auto;
@@ -2816,7 +2817,7 @@
     <main id="home" class="page"
       ><aside id="announcement" hidden></aside><div id="deals"></div>
       <div class="duo">
-        <a class="pane" href="#/pria"
+        <a class="pane" href="#/pria" aria-label="Koleksi Pria"
           ><img
             id="hM"
             fetchpriority="high"
@@ -2824,9 +2825,9 @@
             class="ph"
             style="--o: 70% 30%"
             alt=""
-          /><span>Pria</span><i>→</i></a
+          /><span></span><i>→</i></a
         >
-        <a class="pane" href="#/wanita"
+        <a class="pane" href="#/wanita" aria-label="Koleksi Wanita"
           ><img
             id="hW"
             fetchpriority="high"
@@ -2834,7 +2835,7 @@
             class="ph"
             style="--o: 40% 40%"
             alt=""
-          /><span>Wanita</span><i>→</i></a
+          /><span></span><i>→</i></a
         >
       </div>
       <section id="edition" class="folio" hidden></section>
@@ -3588,7 +3589,7 @@
           const items = ITEMS.filter((i) => !i.hidden && typeof i.id !== 'number');
           const collections = [...new Set(items.map((i) => i.capsule).filter(Boolean))];
           box.hidden = !items.length;
-          box.innerHTML = `<small>Héritiers du Vide &nbsp; / &nbsp; Lookbook</small><h2 class="rv">Pilihan koleksi</h2>
+          box.innerHTML = `<small>Héritiers du Vide &nbsp; / &nbsp; Lookbook</small>
  ${collections.map((c) => `<a class="btn-l" href="#/koleksi/${encodeURIComponent(c)}">${esc(c)} ↗</a>`).join('')}
  <div class="rail">${items.slice(0, 12).map(tile).join('')}</div>`;
         }
