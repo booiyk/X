@@ -580,7 +580,7 @@
       #kr,
       #admin,
       #legal {
-        padding: 96px 22px 64px;
+        padding: 96px 40px 64px;
         min-height: 100vh;
       }
       .title {
@@ -707,7 +707,7 @@
       }
       .pd h1 {
         font-size: clamp(28px, 3.4vw, 46px);
-        text-align: center;
+        text-align: left;
         margin-bottom: 24px;
         line-height: 1.05;
       }
@@ -768,7 +768,7 @@
       /* ===== carousel produk & terkait ===== */
       .car {
         overflow: hidden;
-        margin: 0 -22px;
+        margin: 0 -40px;
         -webkit-mask-image: linear-gradient(
           90deg,
           transparent,
@@ -833,7 +833,7 @@
         font-size: 16px;
       }
       footer {
-        padding: 8px 22px;
+        padding: 8px 40px;
         display: flex;
         gap: 4px 14px;
         flex-wrap: wrap;
@@ -1091,7 +1091,7 @@
       .cr {
         background: #f5f5f5;
         border-left: 1px solid #e5e5e5;
-        padding: 24px 20px 60px 56px;
+        padding: 48px 20px 60px 56px;
       }
       .ci2 {
         max-width: 480px;
@@ -1177,15 +1177,24 @@
         display: grid;
         grid-auto-flow: column;
         grid-auto-columns: 1fr;
-        gap: 12px;
+        gap: 0 12px;
+      }
+      .ci .note {
+        margin-bottom: 12px;
+      }
+      #clearCheckoutDraft {
+        margin-left: 4px;
+        padding: 3px 10px;
+        font-size: 14px;
       }
       .chk {
         display: flex;
         gap: 10px;
         align-items: center;
-        margin: -2px 0 6px;
+        margin: -2px 0 12px;
       }
       .chk input {
+        flex-shrink: 0;
         width: 18px;
         height: 18px;
         margin: 0;
@@ -1821,6 +1830,10 @@
           font-size: 17px;
           padding: 11px 14px;
         }
+        .btn-l {
+          font-size: 17px;
+          padding: 10px 13px;
+        }
         .filters {
           margin: -12px 0 20px;
           flex-wrap: wrap;
@@ -1857,6 +1870,7 @@
         }
         .pd .r .btn-d {
           width: 100%;
+          max-width: none;
         }
         .sz {
           justify-content: flex-start;
@@ -1864,6 +1878,9 @@
         .rh {
           margin: 56px 0 18px;
           font-size: 28px;
+        }
+        .car {
+          margin: 0 -16px;
         }
         .track {
           gap: 16px;
@@ -2041,7 +2058,23 @@
         font: 16px Arial;
       }
       .ledger button {
-        margin: 6px 0;
+        margin: 6px 8px 6px 0;
+      }
+      .ledger > h2:first-child {
+        margin-top: 0;
+      }
+      .studio > .btn-l {
+        margin-top: 4px;
+      }
+      .studio > .btn-l + p {
+        margin: 8px 0 16px;
+      }
+      #fb {
+        display: inline-flex;
+        align-items: center;
+        height: 53px;
+        padding-top: 0;
+        padding-bottom: 0;
       }
       .ink {
         height: 7px;
