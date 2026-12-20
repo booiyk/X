@@ -2717,6 +2717,155 @@
           animation: pgIn 0.22s ease-out both;
         }
       }
+      /* ===== susunan halaman: header, menu layar penuh, katalog, produk, footer ===== */
+      footer {
+        justify-content: center;
+        text-align: center;
+        padding-top: 40px;
+        padding-bottom: 32px;
+      }
+      footer > span:not([data-contact]) {
+        flex-basis: 100%;
+        order: 2;
+      }
+      footer > span:not([data-contact]):first-of-type {
+        margin-top: 18px;
+      }
+      @media (max-width: 860px) {
+        header {
+          grid-template-columns: 1fr auto auto;
+          gap: 16px;
+        }
+        .logo {
+          grid-column: 1;
+          grid-row: 1;
+          justify-self: start;
+          text-align: left;
+        }
+        .hright {
+          grid-column: 2;
+          grid-row: 1;
+        }
+        .burger {
+          grid-column: 3;
+          grid-row: 1;
+          justify-self: end;
+          align-items: flex-end;
+        }
+        .navpanel {
+          width: 100%;
+          box-shadow: none;
+          display: flex;
+          flex-direction: column;
+          padding-left: 16px;
+          padding-right: 16px;
+        }
+        .nptop {
+          border-bottom: 0;
+          margin-bottom: 0;
+          padding-bottom: 0;
+        }
+        .npnav {
+          flex: 1;
+          display: flex;
+          flex-direction: column;
+          justify-content: center;
+          align-items: center;
+          text-align: center;
+          padding: 24px 0 56px;
+        }
+        .npnav details {
+          border-bottom: 0;
+          transform: none;
+          width: 100%;
+        }
+        .npnav summary {
+          justify-content: center;
+          padding: 4px 0;
+          font: 700 24px/1.2 Arial;
+        }
+        .npnav summary::after {
+          display: none;
+        }
+        .npnav > a {
+          border-bottom: 0;
+          padding: 4px 0;
+          font: 700 24px/1.2 Arial;
+        }
+        .npnav > a:first-of-type {
+          margin-top: 40px;
+        }
+        .npnav:has(details[open]) > details:not([open]),
+        .npnav:has(details[open]) > a {
+          display: none;
+        }
+        .npnav details[open] > summary {
+          font-size: 0;
+          padding: 0 0 28px;
+        }
+        .npnav details[open] > summary::before {
+          content: '←';
+          font: 400 22px/1 Arial;
+        }
+        .npnav details a,
+        .npnav details a:hover,
+        .npnav details a[aria-current='page'] {
+          border-left: 0;
+          margin: 0;
+          padding: 4px 0;
+          font: 700 24px/1.2 Arial;
+          color: var(--fg);
+        }
+        .npnav details a[aria-current='page'] {
+          text-decoration: underline;
+          text-underline-offset: 4px;
+        }
+        #shop .title {
+          margin-top: 48px;
+        }
+        #sq {
+          max-width: none !important;
+          margin-left: 0 !important;
+        }
+        #fb {
+          position: fixed;
+          left: 50%;
+          bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+          z-index: 15;
+          height: 40px;
+          transform: translateX(-50%);
+        }
+        .pd .l {
+          display: contents;
+        }
+        .pd .l small {
+          order: 1;
+        }
+        .pd h1 {
+          order: 2;
+          margin-bottom: 8px;
+        }
+        .pd .m {
+          order: 3;
+        }
+        .pd .r {
+          order: 4;
+          align-items: center;
+          margin-top: 12px;
+        }
+        .pd .l p {
+          order: 5;
+        }
+        .pd .l p:not(.d) {
+          margin-top: 28px;
+        }
+        .pd .r .btn-d {
+          width: auto;
+        }
+        .sz {
+          justify-content: center;
+        }
+      }
     </style>
   </head>
   <body>
@@ -3374,6 +3523,7 @@
           scrim = $('#scrim');
         function openNav() {
           closeCart();
+          navpanel.querySelectorAll('details[open]').forEach((d) => (d.open = false));
           navpanel.classList.add('on');
           navpanel.setAttribute('aria-hidden', 'false');
           scrim.classList.add('on');
@@ -4316,6 +4466,7 @@
           if (e.target.closest('#fb')) {
             fopen = !fopen;
             renderShop();
+            if (fopen) scrollTo(0, 0);
           }
           const s = e.target.closest('[data-sort]');
           if (s) {
