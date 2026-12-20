@@ -2138,6 +2138,15 @@
         scroll-snap-type: x mandatory;
         padding-bottom: 22px;
       }
+      /* Layar sentuh: geser dengan jari, tanpa garis scrollbar. */
+      @media (hover: none) {
+        .folio .rail {
+          scrollbar-width: none;
+        }
+        .folio .rail::-webkit-scrollbar {
+          display: none;
+        }
+      }
       .rail .tile {
         min-width: clamp(210px, 29vw, 490px);
         scroll-snap-align: start;
@@ -3581,8 +3590,7 @@
           box.hidden = !items.length;
           box.innerHTML = `<small>Héritiers du Vide &nbsp; / &nbsp; Lookbook</small><h2 class="rv">Pilihan koleksi</h2>
  ${collections.map((c) => `<a class="btn-l" href="#/koleksi/${encodeURIComponent(c)}">${esc(c)} ↗</a>`).join('')}
- <div class="rail">${items.slice(0, 12).map(tile).join('')}</div>
- <button class="btn-l" data-rail="-1" aria-label="Sebelumnya">←</button> <button class="btn-l" data-rail="1" aria-label="Berikutnya">→</button>`;
+ <div class="rail">${items.slice(0, 12).map(tile).join('')}</div>`;
         }
         function showQuick(i) {
           if (!i) return;
@@ -3919,11 +3927,6 @@
             if (enable) registerView();
           }
           if (d.peek) showQuick(PM(d.peek));
-          if (d.rail)
-            $('#edition .rail').scrollBy({
-              left: Number(d.rail) * innerWidth * 0.7,
-              behavior: RM.matches ? 'auto' : 'smooth',
-            });
           if (d.invoice) {
             const o = (t.closest('#admin') ? ORDERS : purchases).find((o) => o.no === d.invoice);
             if (o) invoice(o);
