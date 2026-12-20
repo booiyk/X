@@ -53,10 +53,10 @@
           format('truetype');
       }
       :root {
-        --bg: #07090d;
-        --fg: #efede9;
-        --mute: #8d8a85;
-        --line: #23262b;
+        --bg: #000;
+        --fg: #fff;
+        --mute: #8a8a8a;
+        --line: #262626;
         color-scheme: dark;
         box-sizing: border-box;
         padding-top: env(safe-area-inset-top, 0px);
@@ -443,7 +443,7 @@
       }
       .npnav details a[aria-current='page'] {
         color: var(--fg);
-        border-left-color: #e07a3c;
+        border-left-color: currentColor;
         padding-left: 18px;
       }
 
@@ -510,13 +510,13 @@
         height: 100svh;
         min-height: 520px;
         overflow: hidden;
-        background: #0b0d10;
+        background: #000;
         color: #fff;
       }
       .film {
         position: absolute;
         inset: 0;
-        background: linear-gradient(90deg, #2a2e35, #15181d 45%, #34373d);
+        background: linear-gradient(90deg, #1c1c1c, #0a0a0a 45%, #222);
       }
       .film::before {
         content: '';
@@ -524,7 +524,7 @@
         inset: -10%;
         background:
           radial-gradient(34% 60% at 68% 62%, #ffffff26, transparent),
-          radial-gradient(30% 50% at 28% 30%, #8fa0b81f, transparent);
+          radial-gradient(30% 50% at 28% 30%, #ffffff14, transparent);
         animation: sway 14s ease-in-out infinite alternate;
       }
       .film::after {
@@ -619,7 +619,9 @@
         cursor: not-allowed;
       }
       .btn-d.added {
-        background: #1f6f3a;
+        background: #fff;
+        color: #111;
+        box-shadow: inset 0 0 0 1px #111;
       }
       .filters {
         display: flex;
@@ -893,12 +895,12 @@
       }
       .sk-img {
         aspect-ratio: 1/1.05;
-        background: #e8e5e0;
+        background: #eee;
         margin-bottom: 18px;
       }
       .sk-line {
         height: 16px;
-        background: #e8e5e0;
+        background: #eee;
         margin: 8px auto 0;
         border-radius: 3px;
       }
@@ -987,7 +989,7 @@
         }
       }
       .th {
-        background: #f5f5f5;
+        background: #fff;
         aspect-ratio: 1;
         display: grid;
         place-items: center;
@@ -1341,7 +1343,7 @@
       .ar2 .t {
         width: 56px;
         height: 56px;
-        background: #f5f5f5;
+        background: #fff;
         display: grid;
         place-items: center;
       }
@@ -1556,7 +1558,7 @@
         width: 96px;
         height: 96px;
         object-fit: contain;
-        background: #f5f5f5;
+        background: #fff;
         display: block;
       }
       .pt em {
@@ -1614,7 +1616,7 @@
         width: 96px;
         height: 96px;
         object-fit: contain;
-        background: #f5f5f5;
+        background: #fff;
         display: block;
       }
       .ph {
@@ -2030,7 +2032,7 @@
       .ledger {
         padding: 20px;
         border: 1px solid #ccc;
-        background: #f8f7f3;
+        background: #f5f5f5;
         color: #171717;
         min-width: 0;
       }
@@ -2119,8 +2121,8 @@
       }
       .folio {
         padding: 7vw 5vw;
-        background: #eeeae0;
-        color: #201f1b;
+        background: #fff;
+        color: #111;
       }
       .folio h2,
       .studio h1 {
@@ -2157,7 +2159,7 @@
         min-width: 0;
       }
       .tile .pimg {
-        background: #f6f5f1;
+        background: #fff;
         aspect-ratio: 4/5;
         overflow: hidden;
       }
@@ -2328,9 +2330,9 @@
       }
 
       #announcement {
-        border-top: calc(64px + env(safe-area-inset-top, 0px)) solid #171716;
-        background: #eae4d7;
-        color: #191914;
+        border-top: calc(64px + env(safe-area-inset-top, 0px)) solid #000;
+        background: #fff;
+        color: #111;
         text-align: center;
         padding: 14px 6vw;
         font: 500 13px/1.5 Arial;
@@ -2431,7 +2433,7 @@
         padding: 9px 14px;
       }
       .layoutSwitch button[aria-pressed='true'] {
-        background: #181817;
+        background: #111;
         color: white;
       }
       .pd .l h1,
@@ -2460,7 +2462,7 @@
       }
       .missing em {
         font: italic clamp(100px, 20vw, 300px) / 1 Georgia;
-        color: #887d6e;
+        color: #888;
       }
       .missing p {
         margin: 20px auto;
@@ -2484,7 +2486,7 @@
       }
       .journey {
         list-style: none;
-        border-left: 1px solid #a39176;
+        border-left: 1px solid #111;
         padding-left: 14px;
         margin: 18px 0;
       }
@@ -2494,7 +2496,7 @@
       }
       .journey small {
         display: block;
-        color: #665e51;
+        color: #6f6f6f;
       }
       #detailPanel .zoomable {
         max-height: 68svh;
@@ -2545,7 +2547,7 @@
         }
         .sk-img,
         .sk-line {
-          background: linear-gradient(100deg, #eeeae6 30%, #f8f7f4 50%, #eeeae6 70%);
+          background: linear-gradient(100deg, #eee 30%, #f7f7f7 50%, #eee 70%);
           background-size: 260% 100%;
           animation: warmup 1.9s ease-in-out infinite;
         }
@@ -2565,8 +2567,8 @@
         pointer-events: none;
         display: grid;
         place-items: center;
-        color: #f2ede4;
-        background: #151412;
+        color: #fff;
+        background: #000;
         font: italic clamp(28px, 7vw, 94px) Georgia;
         animation: intro 0.85s ease both;
       }
@@ -2621,7 +2623,7 @@
         width: 100%;
         max-height: 68vh;
         object-fit: contain;
-        background: #eeeae5;
+        background: #fff;
       }
       .story > a {
         display: inline-block;
@@ -2633,8 +2635,8 @@
         letter-spacing: 0.06em;
       }
       #deals:not(:empty) {
-        background: #211e1a;
-        color: #faf7f0;
+        background: #000;
+        color: #fff;
         padding: 75px 18px 14px;
         text-align: center;
         font: 14px/1.6 Arial;
@@ -2649,8 +2651,8 @@
         position: absolute;
         left: 9px;
         top: 9px;
-        background: #f9f6f0;
-        color: #181715;
+        background: #fff;
+        color: #111;
         padding: 6px 9px;
         pointer-events: none;
         font: 11px Arial;
@@ -3030,7 +3032,7 @@
         const FALLBACK_IMG =
           'data:image/svg+xml;utf8,' +
           encodeURIComponent(
-            '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="420"><rect width="100%" height="100%" fill="#e8e5e0"/><text x="50%" y="52%" font-family="Arial" font-size="20" fill="#8d8a85" text-anchor="middle">Héritiers du Vide</text></svg>',
+            '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="420"><rect width="100%" height="100%" fill="#fff"/><text x="50%" y="52%" font-family="Arial" font-size="20" fill="#888" text-anchor="middle">Héritiers du Vide</text></svg>',
           );
         document.addEventListener(
           'error',

@@ -246,10 +246,7 @@ test('Chrome runs the application under CSP and blocks injected scripts and nati
       [],
       'Normal startup must not violate CSP',
     );
-    assert.equal(
-      await evaluate('getComputedStyle(document.body).backgroundColor'),
-      'rgb(7, 9, 13)',
-    );
+    assert.equal(await evaluate('getComputedStyle(document.body).backgroundColor'), 'rgb(0, 0, 0)');
     await evaluate(
       "const s=document.createElement('script');s.textContent='window.__injected=true';document.body.append(s)",
     );
