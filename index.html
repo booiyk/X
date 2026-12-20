@@ -600,8 +600,8 @@
         display: inline-block;
         background: #111;
         color: #fff;
-        padding: 14px 18px;
-        font-size: 20px;
+        padding: 12px 18px;
+        font-size: 15px;
         text-align: center;
         transition:
           opacity 0.2s,
@@ -734,7 +734,7 @@
       .pd .r .btn-d {
         width: 100%;
         max-width: 420px;
-        padding: 16px 14px;
+        padding: 12px 14px;
         font-size: clamp(14px, 1.1vw, 16px);
         letter-spacing: 0.04em;
         white-space: nowrap;
@@ -1203,9 +1203,9 @@
         background: #111;
         color: #fff;
         border-radius: 6px;
-        height: 60px;
-        padding: 0 28px;
-        font-size: 17px;
+        height: 52px;
+        padding: 0 24px;
+        font-size: 15px;
         font-weight: 600;
       }
       .cbtn:disabled {
@@ -1331,8 +1331,8 @@
       }
       .btn-l {
         border: 1px solid #111;
-        padding: 13px 16px;
-        font-size: 20px;
+        padding: 11px 17px;
+        font-size: 15px;
       }
       .ar2 {
         display: grid;
@@ -1827,11 +1827,11 @@
           font-size: 26px;
         }
         .btn-d {
-          font-size: 17px;
+          font-size: 14px;
           padding: 11px 14px;
         }
         .btn-l {
-          font-size: 17px;
+          font-size: 14px;
           padding: 10px 13px;
         }
         .filters {
@@ -2072,7 +2072,7 @@
       #fb {
         display: inline-flex;
         align-items: center;
-        height: 53px;
+        height: 45px;
         padding-top: 0;
         padding-bottom: 0;
       }
@@ -2084,7 +2084,7 @@
       .save-look {
         margin-top: 16px;
         border-bottom: 1px solid;
-        font-size: 18px;
+        font-size: 15px;
         padding: 5px 0;
       }
       @media (prefers-reduced-motion: no-preference) {
@@ -4274,7 +4274,7 @@
             ['hi', 'Harga tertinggi'],
           ];
           $('#shop').innerHTML =
-            `<div class="title"><h1>${location.hash.startsWith('#/koleksi/') ? esc(safeDec(location.hash.slice(10))) : (curG === 'pria' ? 'Pria' : 'Wanita') + ' › ' + CATS.find((x) => x[0] === curC)[1]}</h1><input autocomplete="off" id="sq"  type="search" placeholder="Cari produk…" value="${esc(q)}" aria-label="Cari produk" style="flex:1 1 180px;min-width:0;max-width:320px;margin-left:auto;height:53px;border:1px solid var(--line);border-radius:4px;padding:0 10px;background:var(--bg);color:var(--fg);font:400 15px Arial,sans-serif;text-transform:none;letter-spacing:0"><button class="btn-d" id="fb" aria-expanded="${fopen}">Filter</button></div>
+            `<div class="title"><h1>${location.hash.startsWith('#/koleksi/') ? esc(safeDec(location.hash.slice(10))) : (curG === 'pria' ? 'Pria' : 'Wanita') + ' › ' + CATS.find((x) => x[0] === curC)[1]}</h1><input autocomplete="off" id="sq"  type="search" placeholder="Cari produk…" value="${esc(q)}" aria-label="Cari produk" style="flex:1 1 180px;min-width:0;max-width:320px;margin-left:auto;height:45px;border:1px solid var(--line);border-radius:4px;padding:0 10px;background:var(--bg);color:var(--fg);font:400 15px Arial,sans-serif;text-transform:none;letter-spacing:0"><button class="btn-d" id="fb" aria-expanded="${fopen}">Filter</button></div>
   ${
     q.trim()
       ? `<nav id="matches" aria-label="Saran seluruh toko">${

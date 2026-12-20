@@ -38,7 +38,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js 'sha256-/0Tfk58XbJHnPB1dIw3/xva5hPMG5p/h4w3tEnX62lQ='; script-src-attr 'none'; style-src 'sha256-3SDrI67pwm6BdUP790ZVv9q5rsar/RvZfXFSKAZRY0k='; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https://luvmqahvvlkrrlromxnl.supabase.co; media-src 'self' blob: https://luvmqahvvlkrrlromxnl.supabase.co; font-src https://fonts.gstatic.com; connect-src 'self' https://luvmqahvvlkrrlromxnl.supabase.co; frame-ancestors 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; upgrade-insecure-requests"
+          "value": "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js 'sha256-oJu8Dy/2TVi2lIzXkKBOTSIdyemkiXCN2noxNGAue2A='; script-src-attr 'none'; style-src 'sha256-Wasj3BBL5H7ThLXwOfjVk0bxhU7PTTTP/MUaQ5lfW3Q='; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https://luvmqahvvlkrrlromxnl.supabase.co; media-src 'self' blob: https://luvmqahvvlkrrlromxnl.supabase.co; font-src https://fonts.gstatic.com; connect-src 'self' https://luvmqahvvlkrrlromxnl.supabase.co; frame-ancestors 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; upgrade-insecure-requests"
         },
         {
           "key": "X-Frame-Options",
