@@ -1,0 +1,22 @@
+# Rahasia server: isi di pengaturan Vercel, jangan di-commit.
+.env
+.env.*
+!.env.example
+
+# Konfigurasi lokal Vercel CLI
+.vercel/
+
+# Dependency dan cache
+node_modules/
+.npm/
+
+# Log dan file sistem
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Editor
+.idea/
+.vscode/
+*.swp
