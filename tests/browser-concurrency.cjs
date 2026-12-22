@@ -83,6 +83,21 @@ class CDP {
   }
 }
 
+// Proses anak Chrome bisa masih menulis ke profil sesaat setelah proses utama keluar.
+async function removeProfile(path) {
+  const deadline = Date.now() + 10000;
+  for (;;) {
+    try {
+      rmSync(path, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (!['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(error.code) || Date.now() > deadline)
+        throw error;
+      await delay(100);
+    }
+  }
+}
+
 async function until(check, label) {
   const deadline = Date.now() + 12000;
   while (Date.now() < deadline) {
@@ -1241,7 +1256,9 @@ async function main() {
           async () => (await first.app('step===4')) && (await other.app('step===4')),
           'both tabs confirmed',
         );
-        assert.equal(state.orderCalls.length, 1);
+        // Tab kedua boleh mengirim ulang jika localStorage tab pertama belum terlihat,
+        // asalkan request_id sama: server mengembalikan pesanan yang sudah ada.
+        assert.equal(new Set(state.orderCalls.map((call) => call.p_request_id)).size, 1);
         assert.equal(state.orders.size, 1);
         assert.equal(await first.app('orderNo'), await other.app('orderNo'));
         assert.deepEqual(await first.app('readCart()'), []);
@@ -1275,12 +1292,12 @@ async function main() {
     }
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
-    rmSync(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeProfile(temporary);
     console.log('Own temporary Chrome profile, localhost server, and browser process cleaned up.');
   }
 }
 
-module.exports = { CDP, until };
+module.exports = { CDP, removeProfile, until };
 if (require.main === module)
   main().catch((error) => {
     console.error(error.message);
