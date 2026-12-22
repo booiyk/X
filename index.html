@@ -63,6 +63,8 @@
         padding-bottom: env(safe-area-inset-bottom, 0px);
       }
       body.light {
+        color-scheme: light;
+        accent-color: #111;
         --bg: #fff;
         --fg: #111;
         --mute: #6f6f6f;
@@ -2977,6 +2979,44 @@
           height: 52px;
         }
       }
+      /* ===== banner cookie HP: strip di bawah header, tidak menutupi tombol ===== */
+      #retur {
+        scroll-margin-top: 84px;
+      }
+      @media (max-width: 860px) {
+        #checkout {
+          align-content: start;
+        }
+        /* transform sisa animasi membuat #fb menempel ke halaman, bukan ke layar */
+        #shop:not(.out) {
+          animation-fill-mode: backwards;
+        }
+        body:has(#shop:not([hidden]) #fb) footer {
+          padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+        }
+        .cookie {
+          top: calc(56px + env(safe-area-inset-top, 0px));
+          bottom: auto;
+          left: 0;
+          right: 0;
+          max-width: none;
+          height: 48px;
+          padding: 0 16px;
+          border-radius: 0;
+          box-shadow: 0 1px 0 rgba(0, 0, 0, 0.12);
+          font-size: 11px;
+          line-height: 1.35;
+          flex-wrap: nowrap;
+          transform: none;
+        }
+        body.ck main.page:not(#home),
+        body.ck #checkout {
+          margin-top: 48px;
+        }
+        body.ck #retur {
+          scroll-margin-top: 132px;
+        }
+      }
     </style>
   </head>
   <body>
@@ -3180,7 +3220,7 @@
           barang selama pengiriman menjadi tanggung jawab kurir sesuai ketentuan yang berlaku, dan
           kami akan membantu proses klaim.</p
         >
-        <h2>5. Pengembalian dan Penukaran</h2>
+        <h2 id="retur">5. Pengembalian dan Penukaran</h2>
         <p
           >Toko menerima pengajuan pengembalian atau penukaran selama <span data-days>7</span> hari
           sejak penerimaan dikonfirmasi. Batas pesanan yang sudah dikonfirmasi tercantum di akun
@@ -6748,13 +6788,13 @@
   ${regionFields(info)}<input name="zip" placeholder="Kode pos" required pattern="[0-9]{${zipDigits}}" inputmode="numeric" title="Kode pos ${zipDigits} digit angka" value="${esc(info.zip || '')}">
   <label class="chk"><input type="checkbox" name="alerts"${info.alerts ? ' checked' : ''}> Saya bersedia menerima pembaruan pesanan melalui WhatsApp dan email.</label>
   <input name="voucher"  placeholder="Kode voucher (opsional)" value="${esc(info.voucher || '')}">
-  ${payErr ? `<p role="alert">${esc(payErr)}</p>` : ''}<input name="phone" type="tel"  placeholder="Telepon" required value="${esc(info.phone || '')}"><button type="button" id="addressSave">Simpan alamat di perangkat ini</button><div class="cfoot"><button class="cbtn">Lanjut ke pengiriman</button></div></form><p class="cpol"><a href="#/legal">Kebijakan pengembalian</a></p>`;
+  ${payErr ? `<p role="alert">${esc(payErr)}</p>` : ''}<input name="phone" type="tel"  placeholder="Telepon" required value="${esc(info.phone || '')}"><button type="button" id="addressSave">Simpan alamat di perangkat ini</button><div class="cfoot"><button class="cbtn">Lanjut ke pengiriman</button></div></form><p class="cpol"><a href="#/legal/retur">Kebijakan pengembalian</a></p>`;
           const rows = `<div class="box"><div><span>Kontak</span><span>${esc(info.email || '')}</span></div><div><span>Kirim ke</span><span>${adr}</span></div></div>`;
           if (step === 2 && !SH.length)
             return `${top}${rows}<p role="alert">Tarif untuk tujuan ini belum tersedia. Periksa alamat atau hubungi toko.</p><button class="btn-l" data-s="1">Ubah alamat</button>`;
           if (step === 2)
-            return `${top}${rows}<form method="post" id="f2"><h3>Metode pengiriman</h3>${eta()}${SH.map(([l, c]) => `<label class="opt"><input type="radio" name="ship" value="${c}" ${c === ship ? 'checked' : ''}><span>${l}</span><span>${R(c)}</span></label>`).join('')}<div class="cfoot"><button class="cbtn">Lanjut ke pembayaran</button></div></form><p class="cpol"><a href="#/legal">Kebijakan pengembalian</a></p>`;
-          return `${top}${rows}${payErr ? `<p class="flash" role="alert">${esc(payErr)}</p>` : ''}${pendingOrder ? '<p class="note">Konfirmasi ulang untuk memeriksa pesanan yang sama. Rincian pesanan dipertahankan sampai hasilnya diketahui.</p>' : ''}<form method="post" id="f3"><h3>Pembayaran</h3><p>Reservasi stok berlaku 12 jam.${gateway?.enabled ? ' Setelah tautan Midtrans dibuat, ikuti batas waktu Midtrans.' : ''}</p><p class="note" style="margin:0 0 14px">Pilihan manual hanya permintaan metode pembayaran. Toko akan mengonfirmasi ketersediaan dan instruksinya. ${gateway?.enabled ? 'Midtrans: lanjutkan pembayaran setelah pesanan dibuat.' + (gateway.sandbox ? ' MODE UJI — jangan gunakan uang sungguhan.' : '') : ''}</p>${(gateway?.enabled || (info.pay === 'Midtrans' && pendingOrder) ? ['Midtrans', ...PAY] : PAY).map((l, k) => `<label class="opt"><input type="radio" name="pay" value="${esc(l)}"${placingOrder || pendingOrder ? ' disabled' : ''} ${info.pay === l || (!info.pay && k === 0) ? 'checked' : ''}><span>${l === 'Midtrans' ? 'Midtrans · online' : 'Manual · ' + l}</span></label>`).join('')}<div class="cfoot"><button class="cbtn"${placingOrder ? ' disabled' : ''}>${placingOrder ? 'Memproses…' : pendingOrder ? 'Konfirmasi ulang pesanan' : 'Buat pesanan'}</button></div></form>`;
+            return `${top}${rows}<form method="post" id="f2"><h3>Metode pengiriman</h3>${eta()}${SH.map(([l, c]) => `<label class="opt"><input type="radio" name="ship" value="${c}" ${c === ship ? 'checked' : ''}><span>${l}</span><span>${R(c)}</span></label>`).join('')}<div class="cfoot"><button class="cbtn">Lanjut ke pembayaran</button></div></form><p class="cpol"><a href="#/legal/retur">Kebijakan pengembalian</a></p>`;
+          return `${top}${rows}${payErr ? `<p class="flash" role="alert">${esc(payErr)}</p>` : ''}${pendingOrder ? '<p class="note">Konfirmasi ulang untuk memeriksa pesanan yang sama. Rincian pesanan dipertahankan sampai hasilnya diketahui.</p>' : ''}<form method="post" id="f3"><h3>Pembayaran</h3><p>Reservasi stok berlaku 12 jam.${gateway?.enabled ? ' Setelah tautan Midtrans dibuat, ikuti batas waktu Midtrans.' : ''}</p><p class="note" style="margin:0 0 14px">Pilihan manual hanya permintaan metode pembayaran. Toko akan mengonfirmasi ketersediaan dan instruksinya. ${gateway?.enabled ? 'Midtrans: lanjutkan pembayaran setelah pesanan dibuat.' + (gateway.sandbox ? ' MODE UJI — jangan gunakan uang sungguhan.' : '') : ''}</p>${(gateway?.enabled || (info.pay === 'Midtrans' && pendingOrder) ? ['Midtrans', ...PAY] : PAY).map((l, k) => `<label class="opt"><input type="radio" name="pay" value="${esc(l)}"${placingOrder || pendingOrder ? ' disabled' : ''} ${info.pay === l || (!info.pay && k === 0) ? 'checked' : ''}><span>${l === 'Midtrans' ? 'Midtrans · online' : 'Manual · ' + l}</span></label>`).join('')}<div class="cfoot"><button class="cbtn"${placingOrder ? ' disabled' : ''}>${placingOrder ? 'Memproses…' : pendingOrder ? 'Konfirmasi ulang pesanan' : 'Buat pesanan'}</button></div></form><p class="cpol"><a href="#/legal/retur">Kebijakan pengembalian</a></p>`;
         }
         function renderCo(skipFormRead = false) {
           const ae = document.activeElement,
@@ -7335,6 +7375,7 @@
             }
             trackWatch();
             if (!keep) scrollTo(0, 0);
+            if (!keep && k === 'legal' && p[1] === 'retur') $('#retur').scrollIntoView();
           };
 
           if (keep || RM.matches) {
@@ -8867,6 +8908,7 @@
             ck.remove();
             return;
           }
+          document.body.classList.add('ck');
           setTimeout(() => {
             ck.classList.add('on');
           }, 1000);
@@ -8875,6 +8917,7 @@
               localStorage.setItem('x_cookie', '1');
             } catch (e) {}
             ck.classList.remove('on');
+            document.body.classList.remove('ck');
             setTimeout(() => ck.remove(), 400);
           };
         })();
