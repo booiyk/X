@@ -1,12 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync, existsSync, mkdtempSync, rmSync } = require('node:fs');
+const { readFileSync, existsSync, mkdtempSync } = require('node:fs');
 const { createHash } = require('node:crypto');
 const { createServer } = require('node:http');
 const { spawn } = require('node:child_process');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { CDP, until } = require('./browser-concurrency.cjs');
+const { CDP, removeProfile, until } = require('./browser-concurrency.cjs');
 const root = join(__dirname, '..');
 const html = readFileSync(join(root, 'index.html'), 'utf8');
 const rules = JSON.parse(readFileSync(join(root, 'vercel.json'), 'utf8')).headers;
@@ -118,7 +118,7 @@ test('CSP hashes match the exact inline script and stylesheet bytes', () => {
 
 test('forms use POST and every third-party executable resource has SRI', () => {
   const forms = [...html.matchAll(/<form\b[^>]*>/g)];
-  assert.equal(forms.length, 16);
+  assert.equal(forms.length, 17);
   for (const [tag] of forms) assert.match(tag, /method="post"/);
   assert.match(html, /detectSessionInUrl\s*:\s*false/);
   const resources = [...html.matchAll(/<(?:script|link)\b[^>]*>/g)]
@@ -285,6 +285,6 @@ test('Chrome runs the application under CSP and blocks injected scripts and nati
     }
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeProfile(profile);
   }
 });

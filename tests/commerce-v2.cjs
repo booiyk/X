@@ -43,6 +43,8 @@ async function run() {
       ${sql('migrations/20261223_members.sql')}
       ${sql('migrations/20261224_operations.sql')}
       ${sql('migrations/20261225_checkout.sql')}
+      ${sql('migrations/20261226_payment_info.sql')}
+      ${sql('migrations/20261226_payment_info.sql')}
       update hdv_internal.snapshots set payload=jsonb_build_object('products',jsonb_build_array(100000));
     `);
     const item = { id: 'A', n: 'Tee', p: 100000, z: 'M', q: 1 };
@@ -348,6 +350,28 @@ async function run() {
     );
     assert.equal(await stock(), beforeLate);
     console.log('PASS complete manual transfer, customer tracking and late-proof reconciliation');
+
+    const bankSQL =
+      "update shop_profile set bank_name='BANK UJI',bank_number='1234567890',bank_holder='Toko Uji'";
+    await b.query('reset role;set role anon');
+    await assert.rejects(b.query(bankSQL), /permission denied/);
+    await b.query('reset role;set role authenticated');
+    await login(customer);
+    assert.equal((await b.query(bankSQL)).rowCount, 0, 'pembeli tidak dapat mengganti rekening');
+    await a.query(bankSQL);
+    await assert.rejects(a.query('update shop_profile set bank_holder=null'), /bank_check/);
+    await assert.rejects(a.query("update shop_profile set bank_number='12 34'"), /bank_check/);
+    for (const bad of ['http://example.invalid/q.png', 'javascript:alert(1)', 'https://a@b/q.png'])
+      await assert.rejects(a.query('update shop_profile set qris_url=$1', [bad]), /qris_check/);
+    await a.query("update shop_profile set qris_url='https://example.invalid/q.png'");
+    await b.query('reset role;set role anon');
+    assert.equal(
+      (await b.query('select bank_number from shop_profile')).rows[0].bank_number,
+      '1234567890',
+    );
+    await b.query('reset role;set role authenticated');
+    await login(owner);
+    console.log('PASS store bank details are public to read and admin-only to change');
 
     await a.query('update shop_profile set maintenance=true');
     await assert.rejects(buy(a, make([item], 31000)), /dijeda/);

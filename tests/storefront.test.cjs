@@ -841,6 +841,30 @@ test('payment selection is retained when the page reloads', async () => {
   assert.equal(JSON.parse(app.storage.get('x_co')).info.pay, 'QRIS');
 });
 
+test('payment details appear on the receipt only when complete and are escaped', () => {
+  const app = boot();
+  const receipt = (profile, deadline = null) =>
+    app.evaluate(
+      `identity=${JSON.stringify({ name: 'Toko Uji', ...profile })};step=4;onlineReceipt=false;orderNo='X-UJI';orderTotal=260000;holdDeadline=${JSON.stringify(deadline)};leftHTML()`,
+    );
+  const bank = { bank_name: 'BANK <b>', bank_number: '1234567890', bank_holder: 'Toko Uji' };
+  const shown = receipt({ ...bank, qris_url: 'https://media.example.invalid/q.webp' });
+  assert.match(shown, /BANK &lt;b&gt;/);
+  assert.match(shown, /data-copy="1234567890"/);
+  assert.match(shown, /260\.000/);
+  assert.match(shown, /src="https:\/\/media\.example\.invalid\/q\.webp"/);
+  assert.doesNotMatch(shown, /tunggu instruksi/);
+  for (const hidden of [
+    receipt({ ...bank, bank_holder: null }),
+    receipt({ qris_url: 'javascript:alert(1)' }),
+    receipt(bank, '2020-01-01T00:00:00Z'),
+  ]) {
+    assert.doesNotMatch(hidden, /Cara membayar|1234567890|javascript:/);
+    assert.match(hidden, /260\.000/);
+    assert.match(hidden, /tunggu instruksi/);
+  }
+});
+
 for (const succeeds of [true, false])
   test(`checkout handles a saved or rejected order (${succeeds})`, async () => {
     const app = boot({

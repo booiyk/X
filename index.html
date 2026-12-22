@@ -2979,6 +2979,68 @@
           height: 52px;
         }
       }
+      /* ===== cara membayar ===== */
+      .payinfo {
+        display: grid;
+        gap: 20px;
+        margin: 20px 0;
+        padding: 16px;
+        border: 1px solid #d9d9d9;
+        border-radius: 10px;
+      }
+      .payinfo h3,
+      .payinfo p {
+        margin: 0;
+      }
+      .payinfo .amount {
+        font-size: 20px;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      .payinfo > .amount {
+        margin-top: -16px;
+      }
+      .payinfo img {
+        display: block;
+        width: 100%;
+        max-width: 280px;
+        margin: 8px 0;
+      }
+      .payinfo button {
+        margin-top: 10px;
+      }
+      input[type='search']::-webkit-search-cancel-button {
+        -webkit-appearance: none;
+        width: 14px;
+        height: 14px;
+        background:
+          linear-gradient(45deg, transparent 46%, #111 46% 54%, transparent 54%),
+          linear-gradient(-45deg, transparent 46%, #111 46% 54%, transparent 54%);
+        cursor: pointer;
+      }
+      @media (max-width: 860px) {
+        footer {
+          gap: 0 14px;
+        }
+        footer a {
+          display: inline-block;
+          padding: 12px 2px;
+        }
+      }
+      @media (max-width: 760px) {
+        #pdp:not(.out) {
+          animation-fill-mode: backwards;
+        }
+        #pdp {
+          padding-bottom: 24px;
+        }
+        #dock.off {
+          visibility: hidden;
+        }
+        body:has(#pdp:not([hidden]) #dock) footer {
+          padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+        }
+      }
       /* ===== banner cookie HP: strip di bawah header, tidak menutupi tombol ===== */
       #retur {
         scroll-margin-top: 84px;
@@ -3207,7 +3269,7 @@
         </ul>
         <h2>3. Pembayaran</h2>
         <p
-          >Gunakan metode yang ditampilkan saat checkout. Untuk pembayaran manual, tunggu instruksi
+          >Gunakan metode yang ditampilkan saat checkout. Untuk pembayaran manual, ikuti instruksi
           toko dan periksa status pesanan sebelum membayar. Pemrosesan pembayaran dapat dilakukan
           oleh penyedia jasa pembayaran pihak ketiga yang tunduk pada ketentuan dan kebijakan
           privasi masing-masing.</p
@@ -4260,6 +4322,11 @@
             renderShop();
           }
           if (t.id === 'dock') $('#add').click();
+          if (t.dataset?.copy)
+            Promise.resolve()
+              .then(() => navigator.clipboard.writeText(t.dataset.copy))
+              .then(() => (t.textContent = 'Nomor rekening disalin'))
+              .catch(() => (t.textContent = 'Salin manual nomor di atas'));
           if (t.id === 'metricsOpt') {
             const yes = localStorage.getItem('hdv_metrics') !== 'yes';
             localStorage.setItem('hdv_metrics', yes ? 'yes' : 'no');
@@ -4577,20 +4644,18 @@
           $('#shop').innerHTML =
             `<div class="title"><h1>${location.hash.startsWith('#/koleksi/') ? esc(safeDec(location.hash.slice(10))) : (curG === 'pria' ? 'Pria' : 'Wanita') + ' › ' + CATS.find((x) => x[0] === curC)[1]}</h1><input autocomplete="off" id="sq"  type="search" placeholder="Cari produk…" value="${esc(q)}" aria-label="Cari produk" style="flex:1 1 180px;min-width:0;max-width:320px;margin-left:auto;height:38px;border:1px solid var(--line);border-radius:4px;padding:0 10px;background:var(--bg);color:var(--fg);font:400 15px Arial,sans-serif;text-transform:none;letter-spacing:0"><button class="btn-d" id="fb" aria-expanded="${fopen}">Filter</button></div>
   ${
-    q.trim()
-      ? `<nav id="matches" aria-label="Saran seluruh toko">${
-          ITEMS.filter(matchesQuery)
-            .slice(0, 5)
-            .map(
-              (i) =>
-                `<a href="#/p/${encodeURIComponent(i.id)}">${pic(i)}<span>${esc(i.n)}<small>${esc(i.g)} · ${R(i.p)}</small></span></a>`,
-            )
-            .join('') || 'Tidak ada produk yang cocok.'
-        }</nav>`
+    q.trim() && ITEMS.some(matchesQuery)
+      ? `<nav id="matches" aria-label="Saran seluruh toko">${ITEMS.filter(matchesQuery)
+          .slice(0, 5)
+          .map(
+            (i) =>
+              `<a href="#/p/${encodeURIComponent(i.id)}">${pic(i)}<span>${esc(i.n)}<small>${esc(i.g)} · ${R(i.p)}</small></span></a>`,
+          )
+          .join('')}</nav>`
       : ''
   }
   <div class="filters"${fopen ? '' : ' hidden'}>${filterFields(all)}${opt.map(([k, l]) => `<button data-sort="${k}" aria-pressed="${sortBy === k}">${l}</button>`).join('')}</div>
-  ${LOADERR ? '<p class="note">Gagal memuat produk. Periksa koneksi Anda lalu muat ulang halaman.</p>' : ''}${SAMPLE ? '<p class="note">Menampilkan katalog contoh — tambahkan produk asli lewat dashboard admin.</p>' : ''}<div class="layoutSwitch">Kolom ${[2, 3].map((c) => `<button data-cols="${c}" aria-pressed="${(cols || (MQ.matches ? 2 : 3)) === c}">${c}</button>`).join('')}</div><div class="grid3 cols${cols}">${L.map(tile).join('')}</div>${L.length ? '' : '<p class="note">Belum ada produk di kategori ini. <a href="#/pria" style="text-decoration:underline">Lihat koleksi Pria →</a></p>'}`;
+       ${LOADERR ? '<p class="note">Gagal memuat produk. Periksa koneksi Anda lalu muat ulang halaman.</p>' : ''}${SAMPLE ? '<p class="note">Menampilkan katalog contoh — tambahkan produk asli lewat dashboard admin.</p>' : ''}<div class="layoutSwitch">Kolom ${[2, 3].map((c) => `<button data-cols="${c}" aria-pressed="${(cols || (MQ.matches ? 2 : 3)) === c}">${c}</button>`).join('')}</div><div class="grid3 cols${cols}">${L.map(tile).join('')}</div>${L.length ? '' : `<p class="note">${q.trim() ? 'Tidak ada produk yang cocok di kategori ini.' : 'Belum ada produk di kategori ini.'} <a href="#/pria" style="text-decoration:underline">Lihat koleksi Pria →</a></p>`}`;
           initReveal();
         }
         $('#shop').addEventListener('input', (e) => {
@@ -4628,6 +4693,7 @@
 
         /* ===== detail produk ===== */
         let pI = null,
+          dockObs = null,
           selZ = null;
         function favorites() {
           try {
@@ -5116,7 +5182,7 @@
 
         function receiptCard(o) {
           return `<article class="ledger"><b>${esc(o.no)}</b><p>${esc(o.status === 'menunggu' ? 'Menunggu pembayaran' : o.status)} ${o.total != null ? ' · ' + R(o.total) : ''}</p>
-  ${historyHTML(o)}${manualPanel(o)}
+       ${o.status === 'menunggu' && (o.manual || gateway?.enabled === false) && Date.parse(o.manual?.deadline || o.deadline) > Date.now() && o.manual?.proof !== 'ditinjau' ? payInfo(o.total) : ''}${historyHTML(o)}${manualPanel(o)}
   ${o.tracking ? `<p>${esc(o.courier)} · Resi ${esc(o.tracking)}</p>` : ''}
   ${
     o.items
@@ -5544,6 +5610,14 @@
         })()}</div></div>`
       : '<p class="note">Belum ada produk terkait.</p>'
   }`;
+          const dock = $('#dock');
+          dockObs?.disconnect();
+          if (dock && 'IntersectionObserver' in window) {
+            dockObs = new IntersectionObserver(([entry]) => {
+              dock.classList.toggle('off', entry.isIntersecting);
+            });
+            dockObs.observe($('#add'));
+          }
           const measure = $('#bodySize');
           if (measure)
             measure.oninput = () => {
@@ -5751,6 +5825,7 @@
           info = {},
           ship = 25000,
           orderNo = '',
+          orderTotal = null,
           payErr = '',
           placingOrder = false;
         const checkoutDraftKey = 'x_co',
@@ -6772,8 +6847,11 @@
           const SH = shippingOptions();
           if (step === 4 && onlineReceipt)
             return `<div class="ok"><h2>Pesanan diterima</h2>${paymentActions(orderNo)}<p><a href="#/">Kembali ke toko</a></p></div>`;
-          if (step === 4)
-            return `${head}<div class="ok"><h2>Pesanan diterima</h2><p style="overflow-wrap:anywhere">Nomor pesanan ${esc(orderNo)}.</p><a href="#/akun">Lacak pesanan</a><p style="margin-top:12px">Belum ada pembayaran yang diproses. Simpan nomor pesanan dan tunggu instruksi pembayaran dari toko. Cocokkan nomor dan total sebelum membayar. Untuk mengunggah bukti atau membatalkan pesanan, masuk melalui Akun dengan email terverifikasi yang sama.</p><p>Stok ditahan 12 jam sejak pesanan dibuat.${ticking(holdDeadline)}${holdDeadline ? ' Batas reservasi ' + new Date(holdDeadline).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) + ' WIB.' : ''} Periksa status sebelum transfer. Jika reservasi berakhir, hubungi toko terlebih dahulu.</p><p style="margin-top:24px"><a class="btn-d" href="#/">Kembali ke toko</a></p></div>`;
+          if (step === 4) {
+            const expired = holdDeadline && Date.parse(holdDeadline) <= Date.now(),
+              pay = expired ? '' : payInfo(orderTotal);
+            return `${head}<div class="ok"><h2>Pesanan diterima</h2><p style="overflow-wrap:anywhere">Nomor pesanan ${esc(orderNo)}.</p><a href="#/akun">Lacak pesanan</a>${pay || (orderTotal != null ? `<p style="margin-top:12px">Total ${R(orderTotal)}</p>` : '')}<p style="margin-top:12px">Belum ada pembayaran yang diproses. ${pay ? 'Simpan nomor pesanan, lalu bayar sesuai total sebelum batas reservasi.' : 'Simpan nomor pesanan dan tunggu instruksi pembayaran dari toko.'} Cocokkan nomor dan total sebelum membayar. Untuk mengunggah bukti atau membatalkan pesanan, masuk melalui Akun dengan email terverifikasi yang sama.</p><p>Stok ditahan 12 jam sejak pesanan dibuat.${ticking(holdDeadline)}${holdDeadline ? ' Batas reservasi ' + new Date(holdDeadline).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) + ' WIB.' : ''} Periksa status sebelum transfer. Jika reservasi berakhir, hubungi toko terlebih dahulu.</p><p style="margin-top:24px"><a class="btn-d" href="#/">Kembali ke toko</a></p></div>`;
+          }
           if (!cart.length && !pendingOrder)
             return `${head}${resumePayment()}${payErr ? `<p class="flash" role="alert">${esc(payErr)}</p>` : ''}<p>Keranjang Anda kosong.</p><p style="margin-top:20px"><a class="btn-d" href="#/pria">Lanjut belanja</a></p>`;
           const adr = esc([info.address, info.apt, locationText(info)].filter(Boolean).join(', '));
@@ -6794,7 +6872,7 @@
             return `${top}${rows}<p role="alert">Tarif untuk tujuan ini belum tersedia. Periksa alamat atau hubungi toko.</p><button class="btn-l" data-s="1">Ubah alamat</button>`;
           if (step === 2)
             return `${top}${rows}<form method="post" id="f2"><h3>Metode pengiriman</h3>${eta()}${SH.map(([l, c]) => `<label class="opt"><input type="radio" name="ship" value="${c}" ${c === ship ? 'checked' : ''}><span>${l}</span><span>${R(c)}</span></label>`).join('')}<div class="cfoot"><button class="cbtn">Lanjut ke pembayaran</button></div></form><p class="cpol"><a href="#/legal/retur">Kebijakan pengembalian</a></p>`;
-          return `${top}${rows}${payErr ? `<p class="flash" role="alert">${esc(payErr)}</p>` : ''}${pendingOrder ? '<p class="note">Konfirmasi ulang untuk memeriksa pesanan yang sama. Rincian pesanan dipertahankan sampai hasilnya diketahui.</p>' : ''}<form method="post" id="f3"><h3>Pembayaran</h3><p>Reservasi stok berlaku 12 jam.${gateway?.enabled ? ' Setelah tautan Midtrans dibuat, ikuti batas waktu Midtrans.' : ''}</p><p class="note" style="margin:0 0 14px">Pilihan manual hanya permintaan metode pembayaran. Toko akan mengonfirmasi ketersediaan dan instruksinya. ${gateway?.enabled ? 'Midtrans: lanjutkan pembayaran setelah pesanan dibuat.' + (gateway.sandbox ? ' MODE UJI — jangan gunakan uang sungguhan.' : '') : ''}</p>${(gateway?.enabled || (info.pay === 'Midtrans' && pendingOrder) ? ['Midtrans', ...PAY] : PAY).map((l, k) => `<label class="opt"><input type="radio" name="pay" value="${esc(l)}"${placingOrder || pendingOrder ? ' disabled' : ''} ${info.pay === l || (!info.pay && k === 0) ? 'checked' : ''}><span>${l === 'Midtrans' ? 'Midtrans · online' : 'Manual · ' + l}</span></label>`).join('')}<div class="cfoot"><button class="cbtn"${placingOrder ? ' disabled' : ''}>${placingOrder ? 'Memproses…' : pendingOrder ? 'Konfirmasi ulang pesanan' : 'Buat pesanan'}</button></div></form><p class="cpol"><a href="#/legal/retur">Kebijakan pengembalian</a></p>`;
+          return `${top}${rows}${payErr ? `<p class="flash" role="alert">${esc(payErr)}</p>` : ''}${pendingOrder ? '<p class="note">Konfirmasi ulang untuk memeriksa pesanan yang sama. Rincian pesanan dipertahankan sampai hasilnya diketahui.</p>' : ''}<form method="post" id="f3"><h3>Pembayaran</h3><p>Reservasi stok berlaku 12 jam.${gateway?.enabled ? ' Setelah tautan Midtrans dibuat, ikuti batas waktu Midtrans.' : ''}</p><p class="note" style="margin:0 0 14px">${payInfo() ? 'Cara membayar ditampilkan setelah pesanan dibuat.' : 'Pilihan manual hanya permintaan metode pembayaran. Toko akan mengonfirmasi ketersediaan dan instruksinya.'} ${gateway?.enabled ? 'Midtrans: lanjutkan pembayaran setelah pesanan dibuat.' + (gateway.sandbox ? ' MODE UJI — jangan gunakan uang sungguhan.' : '') : ''}</p>${(gateway?.enabled || (info.pay === 'Midtrans' && pendingOrder) ? ['Midtrans', ...PAY] : PAY).map((l, k) => `<label class="opt"><input type="radio" name="pay" value="${esc(l)}"${placingOrder || pendingOrder ? ' disabled' : ''} ${info.pay === l || (!info.pay && k === 0) ? 'checked' : ''}><span>${l === 'Midtrans' ? 'Midtrans · online' : 'Manual · ' + l}</span></label>`).join('')}<div class="cfoot"><button class="cbtn"${placingOrder ? ' disabled' : ''}>${placingOrder ? 'Memproses…' : pendingOrder ? 'Konfirmasi ulang pesanan' : 'Buat pesanan'}</button></div></form><p class="cpol"><a href="#/legal/retur">Kebijakan pengembalian</a></p>`;
         }
         function renderCo(skipFormRead = false) {
           const ae = document.activeElement,
@@ -6957,6 +7035,7 @@
                 pendingOrder = null;
                 onlineReceipt = !!receipt.online;
                 orderNo = receipt.no;
+                orderTotal = receipt.total ?? null;
                 step = 4;
                 info = {};
                 ship = 25000;
@@ -7100,6 +7179,7 @@
               JSON.stringify({
                 requestId,
                 no: order.no,
+                total: order.total,
                 online: onlineReceipt,
                 fingerprint: await checkoutFingerprint(items, order.info, order.ship),
               }),
@@ -7121,12 +7201,17 @@
             requestId,
           );
           orderNo = order.no;
+          orderTotal = order.total;
           payErr = '';
           step = 4;
           info = {};
           ship = 25000;
           clearPendingOrder();
           clearCo();
+          if (order.info.pay !== 'Midtrans')
+            profileLoad().then(() => {
+              if (orderNo === order.no && step === 4) renderCo();
+            });
           if (order.info.pay !== 'Midtrans' && order.info.email) {
             Promise.resolve()
               .then(() => sb.rpc('track_purchase', { p_no: order.no, p_email: order.info.email }))
@@ -7328,7 +7413,25 @@
           syncNav(activeKey);
 
           const doRender = () => {
-            document.title = IT ? IT.n + ' — Héritiers du Vide' : 'Héritiers du Vide';
+            const label =
+              IT?.n ||
+              (gd
+                ? [gd === 'pria' ? 'Pria' : 'Wanita', CATS.find((x) => x[0] === p[1])?.[1]]
+                    .filter(Boolean)
+                    .join(' › ')
+                : k === 'koleksi'
+                  ? safeDec(p[1])
+                  : (!p404 || story) &&
+                    {
+                      kronologi: 'Kronologi',
+                      tentang: 'Tentang kami',
+                      faq: 'Pertanyaan umum',
+                      akun: 'Akun',
+                      legal: 'Informasi legal',
+                      checkout: 'Checkout',
+                      admin: 'Dashboard',
+                    }[k]);
+            document.title = (label ? label + ' — ' : '') + 'Héritiers du Vide';
             const enteringCheckout = page === 'checkout' && $('#checkout').hidden;
             ids.forEach((x) => ($('#' + x).hidden = x !== page));
             document.body.classList.toggle('light', page !== 'home');
@@ -7359,6 +7462,7 @@
                 if (step === 4) {
                   step = 1;
                   orderNo = '';
+                  orderTotal = null;
                   lastStepRendered = 1;
                 }
                 payErr = '';
@@ -7644,6 +7748,16 @@
             ? `<div class="warn"><span>Hapus semua ${n} data ini? Tidak bisa dibatalkan.</span><button class="btn-d" data-a="delall" data-k="${k}">Ya, hapus semua</button><button class="btn-l" data-a="delno">Batal</button></div>`
             : '';
         let identity = { name: 'Héritiers du Vide', email: null, phone: null, days: 7 };
+        // Rekening dan QRIS hanya dari server, tidak pernah dari cache perangkat.
+        function payInfo(total) {
+          const bank = identity.bank_name && identity.bank_number && identity.bank_holder,
+            qris = /^https:\/\//.test(identity.qris_url || '');
+          if (!bank && !qris) return '';
+          return `<section class="payinfo"><h3>Cara membayar</h3>
+       ${total != null ? `<p>Total yang harus dibayar</p><p class="amount">${R(total)}</p>` : ''}
+       ${bank ? `<div><p>Transfer ke ${esc(identity.bank_name)}</p><p class="amount">${esc(identity.bank_number)}</p><p>a.n. ${esc(identity.bank_holder)}</p><button type="button" class="btn-l" data-copy="${esc(identity.bank_number)}">Salin nomor rekening</button></div>` : ''}
+       ${qris ? `<div><p>${bank ? 'Atau pindai QRIS' : 'Pindai QRIS'}</p><img src="${esc(identity.qris_url)}" alt="QRIS ${esc(identity.name)}"><p>Periksa nama penerima sebelum membayar.</p></div>` : ''}</section>`;
+        }
         async function profileLoad() {
           if (!sb) return;
           try {
@@ -7842,6 +7956,18 @@
  <label>WhatsApp dengan kode negara<input name="phone" pattern="[0-9]{8,15}" value="${esc(identity.phone || '')}"></label>
  <label>Hari retur sejak dikonfirmasi diterima<input type="number" name="days" min="1" max="365" required value="${identity.days}"></label>
  <p>Perubahan berlaku untuk konfirmasi penerimaan berikutnya.</p><button class="btn-d">Simpan</button><p role="status"></p></form>
+      <h2>Rekening dan QRIS</h2>${
+        'bank_number' in identity
+          ? `<form id="payInfo" method="post" class="ledger">
+      <p>Ditampilkan kepada pembeli setelah pesanan dibuat. Data ini dapat dibaca publik. Kosongkan ketiga isian rekening untuk menyembunyikannya.</p>
+      <label>Nama bank<input name="bank_name" maxlength="60" placeholder="Contoh: BCA" value="${esc(identity.bank_name || '')}"></label>
+      <label>Nomor rekening<input name="bank_number" inputmode="numeric" maxlength="30" value="${esc(identity.bank_number || '')}"></label>
+      <label>Atas nama<input name="bank_holder" maxlength="90" value="${esc(identity.bank_holder || '')}"></label>
+      <label>Gambar QRIS<input type="file" name="qris" accept="image/jpeg,image/png,image/webp"></label>
+      ${identity.qris_url ? `<img src="${esc(identity.qris_url)}" alt="QRIS saat ini" style="max-width:180px"><label style="display:block;margin-bottom:12px"><input type="checkbox" name="noqris" style="width:auto"> Hapus QRIS</label>` : ''}
+      <button class="btn-d">Simpan pembayaran</button><p role="status"></p></form>`
+          : '<p class="ledger">Belum aktif. Jalankan migrations/20261226_payment_info.sql di Supabase, lalu muat ulang halaman ini.</p>'
+      }
  <h2>Pelanggan · ${people.size}</h2><input id="findPerson" type="search" placeholder="Cari email atau nomor pesanan">
  ${
    ORDERSERR
@@ -7891,6 +8017,60 @@
               : 'Gagal menyimpan.';
             if (!r.error) profileLoad();
           };
+          const payForm = el.querySelector('#payInfo');
+          if (payForm)
+            payForm.onsubmit = async (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const f = new FormData(payForm),
+                text = (k) => String(f.get(k) || '').trim(),
+                out = payForm.querySelector('[role=status]'),
+                btn = payForm.querySelector('.btn-d'),
+                number = text('bank_number').replace(/[\s.-]/g, ''),
+                bank = [text('bank_name'), number, text('bank_holder')],
+                file = f.get('qris'),
+                before = identity.qris_url || null;
+              if (bank.some(Boolean) && !bank.every(Boolean)) {
+                out.textContent = 'Isi nama bank, nomor rekening, dan atas nama.';
+                return;
+              }
+              if (number && !/^[0-9]{6,20}$/.test(number)) {
+                out.textContent = 'Nomor rekening harus 6–20 angka.';
+                return;
+              }
+              if (file?.size && !/^image\/(jpeg|png|webp)$/.test(file.type)) {
+                out.textContent = 'QRIS harus berupa gambar JPG, PNG, atau WebP.';
+                return;
+              }
+              btn.disabled = true;
+              out.textContent = 'Menyimpan…';
+              let fresh = null;
+              try {
+                if (file?.size) fresh = await up(file);
+                const next = fresh || (f.has('noqris') ? null : before);
+                const r = await sb
+                  .from('shop_profile')
+                  .update({
+                    bank_name: bank[0] || null,
+                    bank_number: number || null,
+                    bank_holder: bank[2] || null,
+                    qris_url: next,
+                  })
+                  .eq('id', true)
+                  .select('id');
+                if (r.error || !r.data?.length) throw r.error || Error();
+                fresh = null;
+                if (before && before !== next) await cleanupMedia([before]);
+                await operations();
+                const done = $('#payInfo [role=status]');
+                if (done) done.textContent = 'Tersimpan.';
+              } catch (err) {
+                console.error(err);
+                if (fresh) await cleanupMedia([fresh]);
+                out.textContent = 'Gagal menyimpan. Coba lagi.';
+                btn.disabled = false;
+              }
+            };
           el.querySelector('#findPerson').oninput = (e) =>
             el
               .querySelectorAll('.person')
