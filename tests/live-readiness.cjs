@@ -1,10 +1,10 @@
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { existsSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { existsSync, mkdtempSync, readFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
-const { CDP, until } = require('./browser-concurrency.cjs');
+const { CDP, removeProfile, until } = require('./browser-concurrency.cjs');
 
 // Hanya pembacaan publik; profil terpisah tidak memakai sesi atau kredensial admin.
 const defaultSite = 'https://x-official.vercel.app/';
@@ -211,7 +211,7 @@ async function main({ siteURL = defaultSite, chrome = defaultChrome } = {}) {
         await new Promise((resolve) => child.once('exit', resolve));
       }
     }
-    rmSync(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeProfile(temporary);
     console.log(
       'Own temporary Chrome profile and process cleaned up; no production writes executed.',
     );
